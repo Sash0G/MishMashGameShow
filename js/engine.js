@@ -1,43 +1,27 @@
-// Новогодишен куиз, отборна версия. Без външни пакети. Стартиране: node server.js
-const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
-const PORT = +process.env.PORT || 3000, FAST = +process.env.FAST || 1;      // FAST само за тестове
-const rounds = require('./questions.js').filter(r => r.enabled !== false);
-const CUSTOM = process.env.CUSTOM || path.join(__dirname, 'media', 'custom'); fs.mkdirSync(CUSTOM, { recursive: true });
-const XF = path.join(CUSTOM, 'answers.json');
-let extra = {}; try { extra = JSON.parse(fs.readFileSync(XF, 'utf8')); } catch {}
+// Двигателят на играта. Работи изцяло в таба на телевизора; телефоните са само дистанционни.
+// Създава глобалния Game. Нужни са questions.js и js/store.js.
+const Game = (() => {
+const rounds = ROUNDS;
+const randomInt = n => Math.floor(Math.random() * n);
 const TIME = { choice: 20, text: 40, number: 35, order: 35, vote: 25, link: 46, buzzer: 0 };
-const rnd = a => a[crypto.randomInt(a.length)], shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const rnd = a => a[randomInt(a.length)], shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-// --- места за ваши снимки: '@име' във въпросите ---
-const slotFile = n => path.join(CUSTOM, n + '.jpg'), has = n => fs.existsSync(slotFile(n));
-const slotUrl = v => !v ? v : v[0] === '@' ? (has(v.slice(1)) ? `/custom/${v.slice(1)}.jpg?${fs.statSync(slotFile(v.slice(1))).mtimeMs | 0}` : null) : '/media/' + encodeURIComponent(v);
-function resolve(q) { q = { ...q };
-  for (const k of ['image', 'revealImage']) if (q[k]) { q[k] = slotUrl(q[k]); if (!q[k] && k === 'image' && !q.emoji && !q.optional) return null; }
-  if (q.mix) { q.mix = q.mix.map(slotUrl); if (q.mix.some(x => !x)) return null; }
-  if (q.clues) q.clues = q.clues.map(c => ({ ...c, img: slotUrl(c.img) }));
-  if (q.clues && q.clues.some(c => !c.img && !c.emoji)) return null;
-  if (q.audio) { if (!fs.existsSync(path.join(__dirname, 'media', q.audio))) return null; q.audio = slotUrl(q.audio); }
-  if (q.textSlot) { if (!extra[q.textSlot]) return null; q.q = extra[q.textSlot]; }
-  if (q.answerSlot) { let a = extra[q.answerSlot]; if (!a) return null; if (q.type === 'number') { a = parseFloat(String(a).replace(/\s/g, '').replace(',', '.')); if (!Number.isFinite(a)) return null; } else { q.accept = String(a).split(/[,;+]| и /).map(x => x.trim()).filter(x => x.length > 1); } q.answer = a; }
-  if (q.type === 'explain') q.names = [...q.names, ...String(extra[q.listSlot] || '').split('\n').map(x => x.trim()).filter(Boolean)];
-  return q; }
 const playable = r => rounds[r].questions.map(resolve).filter(Boolean);
-const bad = []; for (const r of rounds) for (const q of r.questions) if (q.type === 'choice' && !q.options.includes(q.answer)) bad.push(`${r.title} / ${q.q}: answer не съвпада с options`);
-if (bad.length) { console.log('Поправи questions.js:\n - ' + bad.join('\n - ')); process.exit(1); }
 
 // --- състояние ---
 const LOOK = [['Жълтите', '#ffd54a'], ['Зелените', '#7fe3d0'], ['Оранжевите', '#ffab91'], ['Лилавите', '#c9b8ff']];
 let teams = LOOK.slice(0, 2).map(([name, color]) => ({ name, color, score: 0, turn: 0 }));
-const players = new Map(), tvs = new Set(), photos = new Map();
+const players = new Map(), photos = new Map();
 let S, timer, done = new Set(), ice = null, guessed = [], unseen = [];
 const fresh = () => ({ phase: 'lobby', r: 0, q: 0, qs: [], answers: {}, gains: {}, ok: {}, wagers: {}, locked: [], buzz: null, perm: [], x: null, cap: {}, frozen: null, t0: 0, total: 0, since: Date.now() });
 S = fresh();
+const isTeam = v => Number.isInteger(v) && v >= 0 && v < teams.length, clearPhotos = () => { for (const p of photos.values()) URL.revokeObjectURL(p.url); photos.clear(); };
 const Q = () => S.qs[S.q], qid = () => S.r + '.' + S.q, at = () => [S.phase, qid(), S.x ? S.x.stage + (S.x.i ?? '') : ''].join('/');
 const mem = t => [...players.values()].filter(p => p.team === t), on = t => mem(t).filter(p => p.streams.size), ids = () => teams.map((_, i) => i), active = () => ids().filter(t => on(t).length);
 const captain = t => { const m = on(t).length ? on(t) : mem(t); return m.length ? m[teams[t].turn++ % m.length].id : null; };
 const isCap = (p, id) => p.id === id || !players.get(id)?.streams.size;
 const avg = q => (q.type === 'choice' && !q.one) || q.type === 'vote';
-const later = (ms, fn) => { clearTimeout(timer); timer = setTimeout(fn, ms / FAST); };
+const later = (ms, fn) => { clearTimeout(timer); timer = setTimeout(fn, ms); };
 function setTimer(sec, fn, grace = 800) { clearTimeout(timer); S.t0 = Date.now(); S.total = sec * 1000; if (sec) timer = setTimeout(fn, (sec * 1000 + grace)); }
 const stopTimer = () => { clearTimeout(timer); S.total = 0; };
 const go = p => { S.phase = p; S.since = Date.now(); };
@@ -56,7 +40,7 @@ function openRound(r) { stopTimer(); Object.assign(S, { r, q: 0, qs: playable(r)
   if (ice !== null && !['slot', 'explain'].includes(S.qs[0].type)) { S.frozen = ice; ice = null; } go('round'); }
 const endRound = () => { stopTimer(); done.add(S.r); S.x = null; go(nextMain() < 0 ? 'final' : 'scores'); };
 const advance = () => { stopTimer(); S.x = null; if (S.q + 1 < S.qs.length) { S.q++; startQ(); } else endRound(); };
-function startQ() { const q = Q(), n = (q.options || q.items || []).length; stopTimer();
+function startQ() { S.before = teams.map(t => t.score); const q = Q(), n = (q.options || q.items || []).length; stopTimer();
   Object.assign(S, { answers: {}, gains: {}, ok: {}, wagers: {}, locked: [], buzz: null, x: null, cap: {}, size: ids().map(t => Math.max(1, on(t).length)) });
   S.perm = [...Array(n).keys()]; if (n > 2) do shuffle(S.perm); while (q.type === 'order' && S.perm.every((x, i) => x === i));
   if (q.wager) { go('wager'); for (const t of ids()) S.cap[t] = captain(t); setTimer(40, openQ); } else openQ(); }
@@ -98,12 +82,11 @@ slot: {
     Object.assign(x, { stage: 'bet', team: t, cap: captain(t), bets: [100, 250, 500].map(b => Math.min(b * m, cap)), bet: 0, reels: null, out: null, msg: '', gain: 0 }); },
   act(p, b) { const x = S.x;
     if (b.do === 'pull' && x.stage === 'bet' && p.team === x.team && isCap(p, x.cap) && [0, 1, 2].includes(b.v)) {
-      let n = crypto.randomInt(100), out; for (const [k, w] of ODDS) { if (n < w) { out = k; break; } n -= w; }
-      if (process.env.SLOT) out = process.env.SLOT.split(',')[x.i] || out;
+      let n = randomInt(100), out; for (const [k, w] of ODDS) { if (n < w) { out = k; break; } n -= w; }
       const s = rnd(SYM), o = rnd(SYM.filter(y => y !== s)), one = { jackpot: '🍾', triple: s, steal: '😈', swap: '🔄', ice: '🧊' }[out];
       x.reels = one ? [one, one, one] : out === 'pair' ? shuffle([s, s, o]) : shuffle([...SYM, '🍾', '😈']).slice(0, 3);
       Object.assign(x, { out, bet: x.bets[b.v], stage: 'spin' }); later(4700, () => this.settle()); push(); }
-    if (b.do === 'target' && x.stage === 'target' && p.team === x.team && isCap(p, x.cap) && (b.v === -1 ? x.out === 'swap' : teams[b.v] && b.v !== x.team)) { this.hit(b.v); push(); } },
+    if (b.do === 'target' && x.stage === 'target' && p.team === x.team && isCap(p, x.cap) && (b.v === -1 ? x.out === 'swap' : isTeam(b.v) && b.v !== x.team)) { this.hit(b.v); push(); } },
   settle() { const x = S.x, others = active().filter(t => t !== x.team), w = { jackpot: 9, triple: 4, pair: 1, lose: -1 }[x.out];
     if (w) { x.gain = w < 0 ? -Math.min(x.bet, teams[x.team].score) : w * x.bet; teams[x.team].score += x.gain; x.msg = { jackpot: 'ДЖАКПОТ! x10', triple: 'Три еднакви! x5', pair: 'Чифт! x2', lose: 'Нищо. Залогът изгоря.' }[x.out]; this.fin(); }
     else if (x.out !== 'swap' && others.length === 1) this.hit(others[0]);
@@ -149,9 +132,9 @@ explain: {
 gallery: {
   LINES: [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]],
   line(c) { return this.LINES.some(l => l.every(i => c[i])); },
-  start(q) { photos.clear(); S.x = { stage: 'hunt', cards: Object.fromEntries(active().map(t => [t, {}])), first: null, nah: {}, love: {}, i: -1 }; setTimer(q.time || 240, () => this.next(), 5000); },
+  start(q) { clearPhotos(); S.x = { stage: 'hunt', cards: Object.fromEntries(active().map(t => [t, {}])), first: null, nah: {}, love: {}, i: -1 }; setTimer(q.time || 240, () => this.next(), 5000); },
   upload(p, cell, buf) { const x = S.x; if (S.phase !== 'open' || Q().type !== 'gallery' || x.stage !== 'hunt' || !x.cards[p.team] || !(cell >= 0 && cell < 9)) return false;
-    const old = x.cards[p.team][cell]; if (old) photos.delete(old); const id = crypto.randomBytes(9).toString('hex'); photos.set(id, buf); x.cards[p.team][cell] = id;
+    const old = x.cards[p.team][cell]; if (old) { URL.revokeObjectURL(photos.get(old)?.url); photos.delete(old); } const id = newId(9); photos.set(id, { buf, url: URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })) }); x.cards[p.team][cell] = id;
     if (x.first === null && this.line(x.cards[p.team])) x.first = p.team; if (Object.values(x.cards).every(c => Object.keys(c).length === 9)) this.next(); push(); return true; },
   ok(t, c) { const n = (S.x.nah[t + ':' + c] || []).length, voters = active().filter(o => o !== +t).reduce((s, o) => s + on(o).length, 0); return !!S.x.cards[t][c] && !(n > voters / 2); },
   act(p, b) { const x = S.x;
@@ -176,12 +159,12 @@ gallery: {
 // --- действия от телевизора и от телефоните ---
 function host(b) {
   if (b.do === 'next') return b.at === at() ? next() : 0;
-  if (b.do === 'kick') { const p = players.get(b.id); if (p) { players.delete(b.id); for (const s of p.streams) { send(s, { gone: true }); s.end(); } } }
+  if (b.do === 'kick') { const p = players.get(b.id); if (p) { players.delete(b.id); for (const s of p.streams) { s.send({ gone: true }); } } }
   if (b.do === 'teams' && S.phase === 'lobby' && [2, 3, 4].includes(b.n)) { teams = LOOK.slice(0, b.n).map(([name, color], i) => teams[i] || { name, color, score: 0, turn: 0 }); let i = 0; for (const p of players.values()) if (p.team >= b.n) p.team = i++ % b.n; }
   if (b.do === 'skip' && ['round', 'open', 'wager', 'reveal'].includes(S.phase)) endRound();
   if (b.do === 'goto' && rounds[b.r] && playable(b.r).length && active().length > 1) { if (['open', 'wager', 'reveal'].includes(S.phase)) done.add(S.r); openRound(b.r); }
   if (b.do === 'score' && teams[b.t] && [100, -100].includes(b.v)) teams[b.t].score = Math.max(0, teams[b.t].score + b.v);
-  if (b.do === 'reset') { stopTimer(); S = fresh(); done = new Set(); ice = null; guessed = []; photos.clear(); for (const t of teams) t.score = 0; }
+  if (b.do === 'reset') { stopTimer(); S = fresh(); done = new Set(); ice = null; guessed = []; clearPhotos(); for (const t of teams) t.score = 0; }
   if (b.do === 'toggle') toggle(b.t);
   if (b.do === 'judge' && S.phase === 'open') judge(!!b.ok);
   if (b.do === 'tick' && S.phase === 'open' && S.x?.stage === 'count' && Q().type === 'count') return MOD.count.tick(b.v);
@@ -190,8 +173,8 @@ function toggle(t) { if (S.phase === 'reveal' && ['text', 'link'].includes(Q().t
 function judge(ok) { if (!S.buzz) return; const t = players.get(S.buzz)?.team; if (t === undefined) { S.buzz = null; return; } if (ok) { S.gains = { [t]: 1000 }; apply(1); go('reveal'); } else { S.locked.push(t); S.buzz = null; } }
 
 function play(p, b) {
-  if (b.do === 'next') { const quick = S.phase === 'open' && !['slot', 'explain', 'gallery'].includes(Q().type); if (b.at === at() && !quick && !(S.x && ['hunt', 'go', 'best', 'spin'].includes(S.x.stage)) && S.phase !== 'wager' && S.phase !== 'final' && Date.now() - S.since > 1200 / FAST) next(); return; }
-  if (b.do === 'team' && S.phase === 'lobby' && teams[b.v]) { p.team = b.v; return push(); }
+  if (b.do === 'next') { const quick = S.phase === 'open' && !['slot', 'explain', 'gallery'].includes(Q().type); if (b.at === at() && !quick && !(S.x && ['hunt', 'go', 'best', 'spin'].includes(S.x.stage)) && S.phase !== 'wager' && S.phase !== 'final' && Date.now() - S.since > 1200) next(); return; }
+  if (b.do === 'team' && S.phase === 'lobby' && isTeam(b.v)) { p.team = b.v; return push(); }
   if (b.do === 'rename' && S.phase === 'lobby') { const n = String(b.v || '').trim().slice(0, 18); if (n && !teams.some((t, i) => i !== p.team && t.name === n)) teams[p.team].name = n; return push(); }
   if (b.do === 'admit' && S.phase === 'reveal' && b.v !== p.team && S.ok[b.v] === false) { toggle(b.v); return push(); }
   if (b.qid !== qid()) return;
@@ -215,7 +198,7 @@ function base() { const rd = rounds[S.r], s = { phase: S.phase, at: at(), qid: q
   if (['open', 'reveal', 'wager'].includes(S.phase)) { const q = Q(); s.q = { type: q.type, n: S.q + 1, of: S.qs.length, wager: !!q.wager, category: q.category, mult: q.mult, one: !avg(q) };
     if (S.phase !== 'wager') { Object.assign(s.q, { text: q.q, unit: q.unit, under: q.under, cells: q.cells }); if (q.options || q.items) s.q.options = S.perm.map(i => (q.options || q.items)[i]); if (q.type === 'vote') s.q.people = [...players.values()].map(p => ({ id: p.id, name: p.name, face: p.face })); } }
   return s; }
-function tvView() { const s = base(); s.urls = urls(); s.frozen = S.frozen;
+function tvView() { const s = base(); s.frozen = S.frozen;
   s.players = [...players.values()].map(p => ({ id: p.id, name: p.name, face: p.face, team: p.team, on: !!p.streams.size, done: p.id in S.answers }));
   s.teams.forEach((t, i) => { t.done = S.phase === 'wager' ? i in S.wagers : i in S.answers; t.locked = S.locked.includes(i); t.cap = S.phase === 'wager' ? players.get(S.cap[i])?.name : null; });
   s.menu = rounds.map((r, i) => ({ i, title: r.title, bonus: !!r.bonus, done: done.has(i), n: playable(i).length }));
@@ -232,50 +215,35 @@ function phoneView(p) { const s = base(), q = S.qs[S.q], t = p.team; s.me = { na
     if (q.type === 'buzzer') { s.buzz = S.buzz ? (S.buzz === p.id ? 'me' : players.get(S.buzz)?.team === t ? 'mate' : 'other') : null; s.locked = S.locked.includes(t); s.who = players.get(S.buzz)?.name; } }
   if (S.phase === 'reveal') { s.gain = S.gains[t] || 0; s.ok = !!S.ok[avg(q) ? p.id : t]; if (['text', 'link'].includes(q.type)) s.admit = ids().filter(o => o !== t && S.ok[o] === false).map(o => ({ t: o, name: teams[o].name, v: S.answers[o].v })); }
   return s; }
-const send = (r, o) => r.write('data: ' + JSON.stringify(o) + '\n\n');
-function push() { const t = tvView(); for (const r of tvs) send(r, t); for (const p of players.values()) if (p.streams.size) { const v = phoneView(p); for (const r of p.streams) send(r, v); } }
-function urls() { const o = []; for (const [n, l] of Object.entries(os.networkInterfaces())) for (const i of l) if (i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254')) o.push({ u: `http://${i.address}:${PORT}`, w: (/virtual|vethernet|vmware|vbox|docker|wsl|tun|tap|vpn|bridge/i.test(n) ? 10 : 0) + (i.address.startsWith('192.168.') ? 0 : 1) }); return o.sort((a, b) => a.w - b.w).map(x => x.u); }
 
-// --- страница "Добави снимки" ---
-function slots() { const out = [];
-  for (const r of rounds) { const items = []; for (const q of r.questions) { const im = [], add = (v, l) => { if (v && v[0] === '@') im.push({ id: v.slice(1), label: l, url: slotUrl(v) }); };
-      add(q.image, 'Снимка'); (q.mix || []).forEach((v, i) => add(v, i ? 'Долната половина' : 'Горната половина')); (q.clues || []).forEach(c => add(c.img, c.label)); add(q.revealImage, 'Снимка след отговора');
-      const f = []; if (q.textSlot) f.push({ id: q.textSlot, label: q.textLabel || 'Текст', big: true, v: extra[q.textSlot] || '' }); if (q.answerSlot) f.push({ id: q.answerSlot, label: q.answerLabel || 'Верен отговор', v: extra[q.answerSlot] || '' }); if (q.listSlot && !q.again) f.push({ id: q.listSlot, label: 'Хора от компанията, по един на ред', big: true, v: extra[q.listSlot] || '' });
-      if (im.length || f.length) items.push({ title: q.slotTitle || q.q || q.answer, im, f, ready: !!resolve(q) }); }
-    if (items.length) out.push({ title: r.title, bonus: !!r.bonus, items }); } return out; }
-const known = () => { const i = new Set(), f = new Set(); for (const r of slots()) for (const q of r.items) { q.im.forEach(x => i.add(x.id)); q.f.forEach(x => f.add(x.id)); } return { i, f }; };
+// --- запис: ако табът се презареди, играта продължава от същия въпрос ---
+const SAVE = 'mishmash-game', MAXAGE = 12 * 3600e3, sign = () => JSON.stringify(rounds.map(r => [r.title, r.questions.length]));
+function save() { try { const { qs, ...s } = S; localStorage[SAVE] = JSON.stringify({ when: Date.now(), sign: sign(), s, teams, players: [...players.values()].map(({ streams, ...p }) => p), done: [...done], ice, guessed, unseen }); } catch (e) { console.error(e); } }
+function restore() { let d; try { d = JSON.parse(localStorage[SAVE] || 'null'); } catch {} if (!d || Date.now() - d.when > MAXAGE) return false;
+  teams = d.teams; for (const p of d.players) players.set(p.id, { ...p, streams: new Set() });
+  if (d.sign !== sign()) { for (const t of teams) t.score = 0; return true; }        // въпросите са сменени: пазим само хората
+  S = { ...fresh(), ...d.s }; done = new Set(d.done); ({ ice, guessed, unseen } = d); S.total = 0; S.qs = S.phase === 'lobby' ? [] : playable(S.r);
+  if (['open', 'wager', 'reveal', 'round'].includes(S.phase) && !S.qs[S.q]) { S.q = 0; S.x = null; S.phase = S.qs.length ? 'round' : 'scores'; }
+  if (['open', 'wager'].includes(S.phase)) { S.phase = 'round'; S.x = null; S.before?.forEach((v, i) => { if (teams[i]) teams[i].score = v; }); }
+  if (S.phase === 'reveal' && S.x?.best) S.x.best = null;                             // снимките от бингото не се пазят
+  return true; }
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg' };
-const file = (res, root, name) => { const f = path.join(root, name); if (!f.startsWith(root + path.sep)) return res.writeHead(403).end(); fs.readFile(f, (e, d) => e ? res.writeHead(404).end('Няма такъв файл') : res.writeHead(200, { 'content-type': TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-cache' }).end(d)); };
-const PUB = path.join(__dirname, 'public'), MED = path.join(__dirname, 'media');
-http.createServer((req, res) => {
-  let u, name; try { u = new URL(req.url, 'http://x'); name = decodeURIComponent(u.pathname); } catch { return res.writeHead(400).end(); }
-  const g = k => u.searchParams.get(k), local = /^(::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress || ''), deny = () => res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end('Само от лаптопа :)');
-  const ok = o => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(o || {}));
-  if (req.method === 'POST') { const pic = name === '/upload' || name === '/slot', max = pic ? 6e6 : 2e4, parts = []; let n = 0; req.on('data', d => { n += d.length; if (n > max) req.destroy(); else parts.push(d); });
-    req.on('end', () => { const buf = Buffer.concat(parts);
-      if (pic) { if (buf[0] !== 0xff || buf[1] !== 0xd8) return res.writeHead(400).end();
-        if (name === '/slot') { if (!local) return deny(); if (!known().i.has(g('id'))) return res.writeHead(404).end(); fs.writeFileSync(slotFile(g('id')), buf); push(); return ok(slots()); }
-        const p = players.get(g('id')); if (!p || p.key !== g('key')) return res.writeHead(403).end(); return ok({ ok: MOD.gallery.upload(p, +g('cell'), buf) }); }
-      let b; try { b = JSON.parse(buf); } catch { return res.writeHead(400).end(); } if (!b || typeof b !== 'object') return res.writeHead(400).end();
-      if (name === '/host') { if (!local) return deny(); host(b); return ok(); }
-      if (name === '/extra') { if (!local) return deny(); if (!known().f.has(b.id)) return res.writeHead(404).end(); extra[b.id] = String(b.v || '').slice(0, 1500); fs.writeFileSync(XF, JSON.stringify(extra, null, 1)); push(); return ok(slots()); }
-      if (name === '/unslot') { if (!local) return deny(); if (known().i.has(b.id)) fs.rmSync(slotFile(b.id), { force: true }); push(); return ok(slots()); }
-      if (name === '/join') { const nm = String(b.name || '').trim().slice(0, 14); if (!nm) return ok({ error: 'Напиши име' }); if ([...players.values()].some(p => p.name.toLowerCase() === nm.toLowerCase())) return ok({ error: 'Това име вече е заето' });
-        const c = ids().map(t => mem(t).length), p = { id: crypto.randomBytes(4).toString('hex'), key: crypto.randomBytes(12).toString('hex'), name: nm, face: String(b.face || '🎉').slice(0, 8), team: c.indexOf(Math.min(...c)), streams: new Set() }; players.set(p.id, p); push(); return ok({ id: p.id, key: p.key }); }
-      const p = players.get(b.id); if (name !== '/play' || !p || p.key !== b.key) return res.writeHead(403).end(); play(p, b); ok(); }); return; }
-  if (name === '/events') { const tv = g('tv'), p = players.get(g('id')); if (tv && !local) return deny();
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); res.write('retry: 1000\n\n');
-    if (tv) { tvs.add(res); req.on('close', () => tvs.delete(res)); return send(res, tvView()); }
-    if (!p || p.key !== g('key')) { send(res, { gone: true }); return res.end(); }
-    p.streams.add(res); req.on('close', () => { p.streams.delete(res); if (players.has(p.id)) checkAll(); }); return push(); }
-  if (name.startsWith('/photo/')) { const f = photos.get(name.slice(7)); return f ? res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }).end(f) : res.writeHead(404).end(); }
-  if (name === '/') return file(res, PUB, 'play.html'); if (name === '/qr.js') return file(res, PUB, 'qr.js');
-  if (!local) return deny();
-  if (name === '/tv') return file(res, PUB, 'tv.html'); if (name === '/photos') return file(res, PUB, 'photos.html'); if (name === '/slots') return ok(slots());
-  if (name.startsWith('/custom/')) return file(res, CUSTOM, name.slice(8)); if (name.startsWith('/media/')) return file(res, MED, name.slice(7));
-  res.writeHead(404).end();
-}).on('error', e => { console.log(e.code === 'EADDRINUSE' ? `Порт ${PORT} е зает: куизът сигурно вече работи в друг прозорец.` : e.message); process.exit(1); })
-.listen(PORT, '0.0.0.0', () => { console.log(`\n  Екран за телевизора:   http://localhost:${PORT}/tv\n  Добавяне на снимки:    http://localhost:${PORT}/photos\n  Телефоните влизат на:  ${urls()[0] || '(няма мрежа! свържи лаптопа към Wi-Fi)'}\n\n  Не затваряй този прозорец, докато играете.\n`);
-  if (!process.env.NO_OPEN) { const t = `http://localhost:${PORT}/tv`, c = { win32: ['cmd', ['/c', 'start', t]], darwin: ['open', [t]] }[process.platform] || ['xdg-open', [t]]; require('child_process').spawn(...c, { stdio: 'ignore' }).on('error', () => {}); } });
-setInterval(() => { for (const r of tvs) r.write(':\n\n'); for (const p of players.values()) for (const r of p.streams) r.write(':\n\n'); }, 15000);
+// --- телефоните ---
+let onView = () => {};
+function push() { save(); onView(tvView()); for (const p of players.values()) if (p.streams.size) { const v = phoneView(p); for (const c of p.streams) c.send(v); } }
+function gone(c) { const p = c.player; if (!p) return; c.player = null; p.streams.delete(c); if (players.has(p.id)) checkAll(); }
+function join(b) { const nm = String(b.name || '').trim().slice(0, 14); if (!nm) return { error: 'Напиши име' };
+  if ([...players.values()].some(p => p.name.toLowerCase() === nm.toLowerCase())) return { error: 'Това име вече е заето' };
+  if (players.size >= 40) return { error: 'Няма повече места' };
+  const c = ids().map(t => mem(t).length), p = { id: newId(4), key: newId(12), name: nm, face: String(b.face || '🎉').slice(0, 8), team: c.indexOf(Math.min(...c)), streams: new Set() };
+  players.set(p.id, p); push(); return { id: p.id, key: p.key }; }
+function message(c, m) {
+  if (m.t === 'join') return c.send({ re: m.n, ...join(m) });
+  if (m.t === 'hello') { const p = players.get(m.id); if (!p || p.key !== m.key) return c.send({ gone: true }); gone(c); c.player = p; p.streams.add(c); return push(); }
+  const p = c.player; if (!p || !players.has(p.id)) return c.send({ gone: true });
+  if (m.t === 'play') return play(p, m);
+  if (m.t === 'photo') { const f = photos.get(m.id); return f && c.send({ photo: m.id, buf: f.buf }); }
+  if (m.t === 'upload') { const b = m.buf && new Uint8Array(m.buf); return c.send({ re: m.n, ok: !!b && b.length < 6e6 && b[0] === 0xff && b[1] === 0xd8 && MOD.gallery.upload(p, m.cell, b) }); } }
+
+return { host, message, gone, push, restore, photo: id => photos.get(id)?.url || '', start(fn) { onView = fn; push(); } };
+})();

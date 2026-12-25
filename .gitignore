@@ -1,0 +1,4 @@
+# Лични снимки и отговори: да не влизат в публичното репо
+media/custom/
+mishmash-snimki*.json
+.DS_Store
