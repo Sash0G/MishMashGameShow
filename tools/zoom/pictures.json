@@ -1,0 +1,37 @@
+[
+ {
+  "key": "nosht",
+  "title": "Звездна нощ",
+  "file": "Starry Night.jpg",
+  "w": 20000,
+  "h": 15837
+ },
+ {
+  "key": "mona",
+  "title": "Мона Лиза",
+  "file": "Mona_Lisa,_by_Leonardo_da_Vinci,_from_C2RMF_retouched.jpg",
+  "w": 7479,
+  "h": 11146
+ },
+ {
+  "key": "venera",
+  "title": "Раждането на Венера",
+  "file": "Birth of Venus.jpg",
+  "w": 24000,
+  "h": 15072
+ },
+ {
+  "key": "gradina",
+  "title": "Градината на земните удоволствия",
+  "file": "Garden of Earthly Delights.jpg",
+  "w": 25000,
+  "h": 14232
+ },
+ {
+  "key": "kula",
+  "title": "Вавилонската кула",
+  "file": "Tower of Babel.jpg",
+  "w": 22000,
+  "h": 16098
+ }
+]

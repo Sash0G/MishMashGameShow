@@ -3,20 +3,27 @@
 const Game = (() => {
 const rounds = ROUNDS;
 const randomInt = n => Math.floor(Math.random() * n);
-const TIME = { choice: 20, text: 40, number: 35, order: 35, vote: 25, link: 46, buzzer: 0 };
+// --- точките: един въпрос носи най-много 10 ---
+const PTS = { full: 10, slow: 5, vote: 5, second: 5, link: { 3: [10, 7, 4], 4: [10, 8, 5, 3] }, name: 2, photo: 1, line: 5, card: 15, first: 5, funny: 5, steal: 5, free: 5, bets: [1, 3, 5], number: 1 };
+// full верен (веднага), slow верен в последната секунда, second второ място при числата, name позната личност, photo/line/card/first/funny бингото,
+// steal кражба от ротативката, free толкова може да заложи и отбор без точки, bets готовите залози, number най-много на едно число в рулетката
+const TIME = { choice: 20, text: 40, number: 35, order: 35, vote: 25, link: 60, buzzer: 0 };
 const rnd = a => a[randomInt(a.length)], shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
+// Въпросите за един рунд в реда order (разбъркан) или както са във файла
+const ordered = (r, order) => { const all = rounds[r].questions; return (order?.length === all.length ? order.map(i => all[i]) : all).map(resolve).filter(Boolean); };
 const playable = r => rounds[r].questions.map(resolve).filter(Boolean);
 
 // --- състояние ---
-const LOOK = [['Жълтите', '#ffd54a'], ['Зелените', '#7fe3d0'], ['Оранжевите', '#ffab91'], ['Лилавите', '#c9b8ff']];
+const LOOK = [['Звездите', '#f8cf6a'], ['Елхите', '#9adbb0'], ['Джуджетата', '#ff9f8f'], ['Снежинките', '#bfe0ff']];
 let teams = LOOK.slice(0, 2).map(([name, color]) => ({ name, color, score: 0, turn: 0 }));
 const players = new Map(), photos = new Map();
-let S, timer, done = new Set(), ice = null, guessed = [], unseen = [];
-const fresh = () => ({ phase: 'lobby', r: 0, q: 0, qs: [], answers: {}, gains: {}, ok: {}, wagers: {}, locked: [], buzz: null, perm: [], x: null, cap: {}, frozen: null, t0: 0, total: 0, since: Date.now() });
+const sounds = [];                                                                  // звукът на всеки отбор за копчето (WAV)
+let S, timer, done = new Set(), ice = null, guessed = [];
+const fresh = () => ({ phase: 'lobby', r: 0, q: 0, qs: [], answers: {}, gains: {}, ok: {}, wagers: {}, buzz: null, perm: [], x: null, cap: {}, order: null, back: null, only: null, deck: null, resume: null, bdone: [], frozen: null, zoom: null, t0: 0, total: 0, since: Date.now() });
 S = fresh();
 const isTeam = v => Number.isInteger(v) && v >= 0 && v < teams.length, clearPhotos = () => { for (const p of photos.values()) URL.revokeObjectURL(p.url); photos.clear(); };
-const Q = () => S.qs[S.q], qid = () => S.r + '.' + S.q, at = () => [S.phase, qid(), S.x ? S.x.stage + (S.x.i ?? '') : ''].join('/');
+const Q = () => S.qs[S.q], qid = () => S.r + '.' + (S.back ? 'b' + S.only : S.q), at = () => [S.phase, qid(), S.x ? S.x.stage + (S.x.i ?? '') : ''].join('/');
 const mem = t => [...players.values()].filter(p => p.team === t), on = t => mem(t).filter(p => p.streams.size), ids = () => teams.map((_, i) => i), active = () => ids().filter(t => on(t).length);
 const captain = t => { const m = on(t).length ? on(t) : mem(t); return m.length ? m[teams[t].turn++ % m.length].id : null; };
 const isCap = (p, id) => p.id === id || !players.get(id)?.streams.size;
@@ -29,44 +36,72 @@ const go = p => { S.phase = p; S.since = Date.now(); };
 // --- писани отговори: кирилица, латиница и дребни грешки ---
 const MAP = { а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ж:'zh',з:'z',и:'i',й:'i',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'ts',ч:'ch',ш:'sh',щ:'sht',ъ:'a',ь:'',ю:'yu',я:'ya' };
 const norm = s => { s = String(s).toLowerCase(); if (/[a-zа-я]/.test(s)) s = s.replace(/4/g, 'ch').replace(/6/g, 'sh');
-  return s.replace(/[а-я]/g, c => MAP[c] ?? c).replace(/[yj]/g, 'i').replace(/w/g, 'v').replace(/c(?!h)/g, 'k').replace(/[^a-z0-9]/g, ''); };
+  return s.replace(/[а-я]/g, c => MAP[c] ?? c).replace(/q/g, 'ya').replace(/[yj]/g, 'i').replace(/w/g, 'v').replace(/c(?!h)/g, 'k').replace(/[^a-z0-9]/g, ''); };
 function lev(a, b) { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const n = [i]; for (let j = 1; j <= b.length; j++) n[j] = Math.min(p[j] + 1, n[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1])); p = n; } return p[b.length]; }
 const textOk = (q, v) => { const n = norm(v); if (!n) return false; if ((q.any || []).some(k => n.includes(norm(k)))) return true; if (q.keywords && q.keywords.every(k => n.includes(norm(k)))) return true;
   return [q.answer, ...(q.accept || [])].some(a => { const m = norm(a); return m && lev(n, m) <= Math.floor(m.length / 5); }); };
 
 // --- ход ---
 const nextMain = () => rounds.findIndex((r, i) => !r.bonus && !done.has(i) && playable(i).length);
-function openRound(r) { stopTimer(); Object.assign(S, { r, q: 0, qs: playable(r), x: null, frozen: null }); if (!S.qs.length) return;
+// --- бонус въпроси: по един, на случайни места между въпросите, може и няколко поред ---
+// S.back = къде е прекъснат основният ход и какво следва (then); S.only = кой въпрос от бонус рунда върви
+const bonusLeft = r => rounds[r].questions.map((_, i) => i).filter(i => !S.bdone.includes(r + ':' + i) && resolve(rounds[r].questions[i]));
+function makeDeck() { const must = [], pool = []; rounds.forEach((rd, r) => { if (rd.bonus) { const c = shuffle(bonusLeft(r).map(i => [r, i])); if (rd.always) must.push(...c); else if (c.length) pool.push(c); } });
+  while (must.length < BONUS_QUESTIONS && pool.length) { const k = randomInt(pool.length); must.push(pool[k].pop()); if (!pool[k].length) pool.splice(k, 1); }      // първо вид, после въпрос: за разнообразие
+  shuffle(must); const late = x => rounds[x[0]].late, n = must.length;      // late: не е сред първите LATE_AFTER бонуса; тестето се тегли отзад
+  for (let k = Math.max(0, n - LATE_AFTER); k < n; k++) if (late(must[k])) { const free = must.flatMap((x, j) => j < n - LATE_AFTER && !late(x) ? [j] : []); if (free.length) { const j = rnd(free); [must[k], must[j]] = [must[j], must[k]]; } }
+  rounds.forEach((rd, r) => { if (!rd.inOrder) return; const at = must.flatMap((x, k) => x[0] === r ? [k] : []), its = at.map(k => must[k]).sort((a, b) => b[1] - a[1]); at.forEach((k, n) => must[k] = its[n]); });      // тегли се отзад напред
+  return BONUS_QUESTIONS ? must : []; }
+function drawBonus(then) { S.deck ??= makeDeck(); S.deck = S.deck.filter(([r, i]) => bonusLeft(r).includes(i));
+  const m = S.back || S, len = i => playable(i).length, ahead = rounds.reduce((n, r, i) => n + (r.bonus || done.has(i) || i === m.r && then === 'next' ? 0 : len(i)), 0) + (then === 'next' ? len(m.r) - m.q - 1 : 0), b = S.deck.length;
+  return b && ahead && Math.random() < b / (b + ahead - 1) ? S.deck.pop() : null; }      // равномерно по цялата игра, последният въпрос е винаги основен
+function openBonus([r, i], then) { stopTimer(); S.back ??= { r: S.r, q: S.q, order: S.order, frozen: S.frozen, then }; S.bdone.push(r + ':' + i);
+  Object.assign(S, { r, q: 0, only: i, order: null, qs: [resolve(rounds[r].questions[i])], x: null, frozen: null, resume: null }); go('round'); }
+function resume(then) { stopTimer(); S.x = null; if (S.back) { const { then: _, ...m } = S.back; Object.assign(S, m, { back: null, only: null, qs: ordered(m.r, m.order) }); }
+  if (then === 'open') return openRound(nextMain()); if (then === 'final') return go('final'); if (then === 'round') return go('round');
+  if (then === 'next') S.q++; if (then === 'end' || !S.qs[S.q]) return endRound(); startQ(); }
+function step(then) { then = S.back?.then ?? then; const b = drawBonus(then); if (b) openBonus(b, then); else resume(then); }
+// от менюто: един въпрос от избрания бонус, после играта продължава оттам, където беше
+function callBonus(r) { const all = rounds[r].questions.map((_, i) => i).filter(i => resolve(rounds[r].questions[i])), left = bonusLeft(r); if (['open', 'wager'].includes(S.phase) && S.x) S.before.forEach((v, i) => { teams[i].score = v; });
+  openBonus([r, rounds[r].inOrder ? (left.length ? left : all)[0] : rnd(left.length ? left : all)], { lobby: 'open', round: 'round', read: 'same', open: 'same', wager: 'same', reveal: S.q + 1 < S.qs.length ? 'next' : 'end', scores: 'open', final: 'final' }[S.phase]); }
+// --- водещият: един телефон с тайна покана от телевизора ---
+const MKEY = 'mishmash-master', masters = new Set(); let invite = null, led = false, masterKey = null; try { masterKey = localStorage[MKEY] || null; } catch {}
+const allNamed = () => active().every(t => teams[t].named);
+function openRound(r) { stopTimer(); const order = rounds[r].shuffle ? shuffle(rounds[r].questions.map((_, i) => i)) : null; Object.assign(S, { r, q: 0, order, back: null, only: null, qs: ordered(r, order), x: null, frozen: null }); if (!S.qs.length) return;
   if (ice !== null && !['slot', 'explain'].includes(S.qs[0].type)) { S.frozen = ice; ice = null; } go('round'); }
 const endRound = () => { stopTimer(); done.add(S.r); S.x = null; go(nextMain() < 0 ? 'final' : 'scores'); };
-const advance = () => { stopTimer(); S.x = null; if (S.q + 1 < S.qs.length) { S.q++; startQ(); } else endRound(); };
+const advance = () => S.back || S.q + 1 < S.qs.length ? step('next') : endRound();
 function startQ() { S.before = teams.map(t => t.score); const q = Q(), n = (q.options || q.items || []).length; stopTimer();
-  Object.assign(S, { answers: {}, gains: {}, ok: {}, wagers: {}, locked: [], buzz: null, x: null, cap: {}, size: ids().map(t => Math.max(1, on(t).length)) });
+  Object.assign(S, { answers: {}, gains: {}, ok: {}, wagers: {}, buzz: null, x: null, cap: {}, size: ids().map(t => Math.max(1, on(t).length)) });
   S.perm = [...Array(n).keys()]; if (n > 2) do shuffle(S.perm); while (q.type === 'order' && S.perm.every((x, i) => x === i));
-  if (q.wager) { go('wager'); for (const t of ids()) S.cap[t] = captain(t); setTimer(40, openQ); } else openQ(); }
-function openQ() { const q = Q(); go('open'); if (MOD[q.type]) MOD[q.type].start(q); else setTimer(q.time ?? TIME[q.type], reveal); push(); }
-const speed = t => 500 + Math.round(500 * Math.max(0, 1 - t / (S.total || 1))), LP = [1000, 750, 500, 250], CLUE = 9000;
-const linkPts = t => LP[Math.min(3, Math.floor(t / CLUE))];
+  if (q.story) go('read'); else begin(q); }
+function begin(q) { if (q.wager) { go('wager'); for (const t of ids()) S.cap[t] = captain(t); setTimer(40, openQ); } else openQ(); }
+// часовникът на картината (или на снимките една по една), който спира при натискане: el = изминали ms, run = кога е тръгнало за последно (null = спряно)
+const zoomEl = () => S.zoom ? S.zoom.el + (S.zoom.run ? Date.now() - S.zoom.run : 0) : 0, zoomStop = () => { if (S.zoom) S.zoom = { el: zoomEl(), run: null }; }, zoomGo = () => { if (S.zoom && !S.zoom.run) S.zoom.run = Date.now(); };
+function openQ() { const q = Q(); S.zoom = q.zoom || q.type === 'buzzer' && q.clues ? { el: 0, run: Date.now() } : null; go('open'); if (MOD[q.type]) MOD[q.type].start(q); else setTimer(q.time ?? TIME[q.type], reveal); push(); }
+const speed = t => PTS.slow + Math.round((PTS.full - PTS.slow) * Math.max(0, 1 - t / (S.total || 1))), CLUE = 12000;
+const linkPts = (t, n) => PTS.link[n][Math.min(n - 1, Math.floor(t / CLUE))];
 function grade() { const q = Q(), A = Object.entries(S.answers), g = S.gains = {}, m = q.mult || 1;
   if (q.type === 'vote') { const c = {}; for (const [, a] of A) c[a.v] = (c[a.v] || 0) + 1; const top = Math.max(0, ...Object.values(c)); for (const [k, a] of A) S.ok[k] = c[a.v] === top; }
   else if (q.type === 'choice') for (const [k, a] of A) S.ok[k] = q.options[S.perm[a.v]] === q.answer;
   else if (q.type === 'text' || q.type === 'link') for (const [k, a] of A) S.ok[k] ??= textOk(q, a.v);
-  if (avg(q)) for (const t of ids()) g[t] = Math.round(A.filter(([k]) => S.ok[k] && players.get(k)?.team === t).reduce((s, [, a]) => s + (q.type === 'vote' ? 500 : speed(a.t)), 0) / S.size[t]);
+  if (avg(q)) for (const t of ids()) g[t] = Math.round(A.filter(([k]) => S.ok[k] && players.get(k)?.team === t).reduce((s, [, a]) => s + (q.type === 'vote' ? PTS.vote : speed(a.t)), 0) / Math.max(S.size[t], A.filter(([k]) => players.get(k)?.team === t).length));
   else if (q.wager) for (const t of ids()) { const w = S.wagers[t] || 0; g[t] = S.ok[t] ? w : -Math.min(w, teams[t].score); }
-  else if (['choice', 'text', 'link'].includes(q.type)) for (const [k, a] of A) g[k] = S.ok[k] ? (q.type === 'link' ? linkPts(a.t) : speed(a.t)) : 0;
+  else if (['choice', 'text', 'link'].includes(q.type)) for (const [k, a] of A) g[k] = S.ok[k] ? (q.type === 'link' ? linkPts(a.t, q.clues.length) : speed(a.t)) : 0;
   if (q.type === 'number') { const live = A.filter(([, a]) => !q.under || a.v <= q.answer), d = a => Math.abs(a.v - q.answer), u = [...new Set(live.map(([, a]) => d(a)))].sort((x, y) => x - y);
-    for (const [k, a] of A) { const i = live.some(l => l[0] === k) ? u.indexOf(d(a)) : 9; g[k] = i === 0 ? 1000 : i === 1 && teams.length > 2 ? 500 : 0; S.ok[k] = i === 0; } }
-  if (q.type === 'order') for (const [k, a] of A) { const h = a.v.filter((x, i) => S.perm[x] === i).length; g[k] = Math.round(1000 * h / q.items.length); S.ok[k] = h === q.items.length; }
+    for (const [k, a] of A) { const i = live.some(l => l[0] === k) ? u.indexOf(d(a)) : 9; g[k] = i === 0 ? PTS.full : i === 1 && teams.length > 2 ? PTS.second : 0; S.ok[k] = i === 0; } }
+  if (q.type === 'order') for (const [k, a] of A) { const h = a.v.filter((x, i) => S.perm[x] === i).length; g[k] = Math.round(PTS.full * h / q.items.length); S.ok[k] = h === q.items.length; }
   for (const k in g) g[k] *= m; }
 const apply = k => { for (const [t, v] of Object.entries(S.gains)) teams[t].score += k * v; };
-function reveal() { if (S.phase !== 'open') return; stopTimer(); if (!MOD[Q().type] && Q().type !== 'buzzer') { S.total = (Q().time ?? TIME[Q().type]) * 1000; grade(); apply(1); S.total = 0; } go('reveal'); push(); }
+function reveal() { if (S.phase !== 'open') return; stopTimer(); zoomStop(); if (!MOD[Q().type] && Q().type !== 'buzzer') { S.total = (Q().time ?? TIME[Q().type]) * 1000; grade(); apply(1); S.total = 0; } go('reveal'); push(); }
 function next() { const ph = S.phase;
   if (ph === 'lobby') { if (active().length < 2) return; openRound(nextMain()); }
   else if (ph === 'round') startQ();
+  else if (ph === 'read') { begin(Q()); }
   else if (ph === 'wager') return openQ();
-  else if (ph === 'open') { const M = MOD[Q().type]; if (M) M.next(); else return reveal(); }
+  else if (ph === 'open') { const M = MOD[Q().type]; if (M) M.next(); else if (S.buzz) return; else return reveal(); }
   else if (ph === 'reveal') advance();
-  else if (ph === 'scores') openRound(nextMain());
+  else if (ph === 'scores') step('open');
   push(); }
 function checkAll() { const T = active(); if (!T.length) return push();
   if (S.phase === 'wager' && T.every(t => t in S.wagers)) return openQ();
@@ -75,11 +110,19 @@ function checkAll() { const T = active(); if (!T.length) return push();
 
 // --- особените рундове ---
 const SYM = ['🍒', '🍋', '🔔', '💎'], ODDS = [['jackpot', 4], ['triple', 12], ['pair', 34], ['steal', 9], ['swap', 5], ['ice', 9], ['lose', 27]];   // шансовете на ротативката в %
+// Общото за блекджека и рулетката: залагат всички наведнъж; който не заложи, гледа; не заложи ли никой, играта свършва
+const stake = t => Math.max(PTS.free, Math.floor(teams[t].score / 2));                        // до половината точки, но поне PTS.free
+const allBet = () => Object.entries(S.x.hands).every(([t, h]) => h.bet !== null || !on(+t).length);
+const first = () => S.resume?.id === qid() ? S.resume.i : -1;                                 // след презареждане: от следващата ръка, с вече спечеленото
+function closed() { S.gains = {}; Object.assign(S.x, { quit: true, stage: 'done' }); reveal(); }
+function paid() { const x = S.x; apply(1); x.stage = 'done'; if (x.i + 1 >= x.of) return reveal(); S.before = teams.map(t => t.score); S.resume = { id: qid(), i: x.i }; push(); }
+const RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]), SPOT = /^(red|black|odd|even|low|high|d[123]|n(\d|[12]\d|3[0-6]))$/;
+const lands = (k, n) => k[0] === 'n' ? +k.slice(1) === n : n > 0 && { red: RED.has(n), black: !RED.has(n), odd: n % 2 === 1, even: n % 2 === 0, low: n < 19, high: n > 18, d1: n < 13, d2: n > 12 && n < 25, d3: n > 24 }[k];
 const MOD = {
 slot: {
   start(q) { const o = active().sort((a, b) => teams[a].score - teams[b].score); S.x = { turns: Array(q.spins || 2).fill(o).flat(), i: -1 }; this.turn(); },
-  turn() { const x = S.x; stopTimer(); if (++x.i >= x.turns.length) return advance(); const t = x.turns[x.i], m = Q().mult || 1, cap = Math.max(250 * m, Math.floor(teams[t].score / 2));
-    Object.assign(x, { stage: 'bet', team: t, cap: captain(t), bets: [100, 250, 500].map(b => Math.min(b * m, cap)), bet: 0, reels: null, out: null, msg: '', gain: 0 }); },
+  turn() { const x = S.x; stopTimer(); if (++x.i >= x.turns.length) return advance(); const t = x.turns[x.i], m = Q().mult || 1, cap = Math.max(PTS.free * m, Math.floor(teams[t].score / 2));
+    Object.assign(x, { stage: 'bet', team: t, cap: captain(t), bets: PTS.bets.map(b => Math.min(b * m, cap)), bet: 0, reels: null, out: null, msg: '', gain: 0 }); },
   act(p, b) { const x = S.x;
     if (b.do === 'pull' && x.stage === 'bet' && p.team === x.team && isCap(p, x.cap) && [0, 1, 2].includes(b.v)) {
       let n = randomInt(100), out; for (const [k, w] of ODDS) { if (n < w) { out = k; break; } n -= w; }
@@ -93,7 +136,7 @@ slot: {
     else { x.stage = 'target'; x.msg = { steal: 'От кого крадете?', swap: 'Сменяте ли си точките?', ice: 'Кого замразявате?' }[x.out]; }
     push(); },
   hit(v) { const x = S.x, me = teams[x.team], o = teams[v], m = Q().mult || 1;
-    if (x.out === 'steal') { const n = Math.min(500 * m, o.score); o.score -= n; me.score += n; x.gain = n; x.msg = `Откраднати ${n} точки от ${o.name}!`; }
+    if (x.out === 'steal') { const n = Math.min(PTS.steal * m, o.score); o.score -= n; me.score += n; x.gain = n; x.msg = `Откраднати ${n} т. от ${o.name}!`; }
     if (x.out === 'swap') { if (v === -1) x.msg = 'Отказаха размяната.'; else { [me.score, o.score] = [o.score, me.score]; x.msg = `Размяна! ${me.name} и ${o.name} си смениха точките.`; } }
     if (x.out === 'ice') { ice = v; x.msg = `${o.name} са замразени: 5 секунди закъснение на всеки въпрос в следващия рунд.`; }
     this.fin(); },
@@ -102,37 +145,86 @@ slot: {
   tv: () => ({ ...S.x, turns: S.x.turns.length }),
   phone(p) { const x = S.x, mine = p.team === x.team && isCap(p, x.cap); return { stage: x.stage, i: x.i, mine, who: players.get(x.cap)?.name, bets: x.bets, out: x.out, msg: x.stage === 'done' || x.stage === 'target' ? x.msg : '', targets: mine && x.stage === 'target' ? active().filter(t => t !== p.team).map(t => ({ t, name: teams[t].name, score: teams[t].score })) : null }; } },
 
+jack: {         // блекджек: всички отбори едновременно срещу дилъра; x.hands[отбор] = { cap, bets, bet, cards, st: play|stand|bust|bj, res, gain }
+  val(c) { let n = 0, a = 0; for (const y of c) { const r = y.slice(0, -1); n += r === 'A' ? 11 : +r || 10; a += r === 'A'; } while (n > 21 && a) { n -= 10; a--; } return n; },
+  nat(c) { return c.length === 2 && this.val(c) === 21; },
+  start() { S.x = { i: first() }; this.turn(); },
+  turn() { const hands = {}; for (const t of active()) { const cap = stake(t); hands[t] = { cap: captain(t), bets: [...new Set([...PTS.bets, cap].map(b => Math.min(b, cap)))].sort((a, b) => a - b), bet: null, cards: [], st: 'bet' }; }
+    S.gains = {}; S.x = { stage: 'bet', i: S.x.i + 1, of: Q().hands || 1, hands, dealer: [], shoe: [] }; setTimer(30, () => this.deal()); },
+  deal() { const x = S.x, H = Object.values(x.hands); if (x.stage !== 'bet') return; x.shoe = shuffle(['♠', '♥', '♦', '♣'].flatMap(s => ['A', 2, 3, 4, 5, 6, 7, 8, 9, 10, 'J', 'Q', 'K'].map(r => r + s)));
+    for (const h of H) if (!h.bet) Object.assign(h, { bet: 0, st: 'out' }); if (H.every(h => h.st === 'out')) return closed();
+    for (const h of H) { if (h.st === 'out') continue; h.cards = [x.shoe.pop(), x.shoe.pop()]; h.st = this.nat(h.cards) ? 'bj' : 'play'; } x.dealer = [x.shoe.pop(), x.shoe.pop()]; x.stage = 'play';
+    setTimer(45, () => this.close()); this.check(); },
+  check() { if (Object.values(S.x.hands).some(h => h.st === 'play')) return push(); this.dealer(); },
+  close() { if (S.x.stage !== 'play') return; for (const h of Object.values(S.x.hands)) if (h.st === 'play') h.st = 'stand'; this.dealer(); },
+  dealer() { S.x.stage = 'dealer'; stopTimer(); later(1500, () => this.draw()); push(); },
+  more() { return Object.values(S.x.hands).some(h => h.st === 'stand') && this.val(S.x.dealer) < 17; },      // дилърът тегли до 17, но само ако има срещу кого
+  draw() { if (!this.more()) return this.settle(); S.x.dealer.push(S.x.shoe.pop()); later(1500, () => this.draw()); push(); },
+  settle() { const x = S.x, d = this.val(x.dealer), dn = this.nat(x.dealer); if (x.stage !== 'dealer') return; stopTimer(); S.gains = {};
+    for (const [t, h] of Object.entries(x.hands)) { if (h.st === 'out') continue; const n = this.val(h.cards); h.res = h.st === 'bust' ? 'bust' : h.st === 'bj' ? (dn ? 'push' : 'bj') : dn ? 'lose' : d > 21 || n > d ? 'win' : n === d ? 'push' : 'lose';
+      h.gain = S.gains[t] = { bj: Math.round(h.bet * 1.5), win: h.bet, push: 0 }[h.res] ?? -Math.min(h.bet, teams[t].score); }
+    paid(); },
+  canDouble: (t, h) => h.st === 'play' && h.cards.length === 2 && teams[t].score >= 2 * h.bet,
+  act(p, b) { const x = S.x, h = x.hands[p.team]; if (!h || !isCap(p, h.cap)) return;
+    if (x.stage === 'bet' && b.do === 'bet' && h.bet === null && b.was === x.i && (b.v === 0 || h.bets.includes(b.v))) { h.bet = b.v; return allBet() ? this.deal() : push(); }
+    if (x.stage !== 'play' || h.st !== 'play' || b.was !== h.cards.length || !['hit', 'stand', 'double'].includes(b.do) || b.do === 'double' && !this.canDouble(p.team, h)) return;
+    if (b.do === 'double') { h.bet *= 2; h.dbl = true; } if (b.do !== 'stand') h.cards.push(x.shoe.pop()); const n = this.val(h.cards); h.st = n > 21 ? 'bust' : n === 21 || b.do !== 'hit' ? 'stand' : 'play'; this.check(); },
+  next() { const x = S.x; if (x.stage === 'bet') this.deal(); else if (x.stage === 'play') this.close(); else if (x.stage === 'dealer') { while (this.more()) x.dealer.push(x.shoe.pop()); this.settle(); } else this.turn(); },
+  table() { const x = S.x, up = x.stage === 'play' ? x.dealer.slice(0, 1) : x.dealer; return { stage: x.stage, i: x.i, of: x.of, quit: x.quit, dealer: x.stage === 'play' ? [up[0], null] : up, dn: up.length ? this.val(up) : 0 }; },      // закритата карта не излиза от двигателя
+  tv() { return { ...this.table(), hands: Object.fromEntries(Object.entries(S.x.hands).map(([t, { bets, cap, ...h }]) => [t, { ...h, n: this.val(h.cards), who: players.get(cap)?.name }])) }; },
+  phone(p) { const h = S.x.hands[p.team]; return { ...this.table(), h: h ? { ...h, cap: undefined, n: this.val(h.cards) } : null, mine: !!h && isCap(p, h.cap), who: players.get(h?.cap)?.name, dbl: !!h && this.canDouble(p.team, h) }; } },
+
+roul: {         // рулетка: x.hands[отбор] = { cap, max, spots: { място: точки }, bet: общо, gain }; числата са до PTS.number точки, защото плащат 35 към 1
+  start() { S.x = { i: first(), log: [] }; this.turn(); },
+  turn() { const { i, log } = S.x; S.gains = {}; S.x = { stage: 'bet', i: i + 1, of: Q().hands || 1, num: null, log, hands: Object.fromEntries(active().map(t => [t, { cap: captain(t), max: stake(t), spots: {}, bet: null }])) }; setTimer(45, () => this.spin()); },
+  spin() { const x = S.x, H = Object.values(x.hands); if (x.stage !== 'bet') return; for (const h of H) h.bet ??= 0; stopTimer(); if (H.every(h => !h.bet)) return closed(); x.num = randomInt(37); x.stage = 'spin'; later(7600, () => this.settle()); push(); },
+  settle() { const x = S.x; if (x.stage !== 'spin') return; S.gains = {}; x.log = [...x.log, x.num];
+    for (const [t, h] of Object.entries(x.hands)) if (h.bet) { const g = Object.entries(h.spots).reduce((s, [k, v]) => s + (lands(k, x.num) ? v * (k[0] === 'n' ? 35 : k[0] === 'd' ? 2 : 1) : -v), 0); h.gain = S.gains[t] = Math.max(g, -teams[t].score); }
+    paid(); },
+  act(p, b) { const x = S.x, h = x.hands[p.team]; if (x.stage !== 'bet' || b.do !== 'bet' || !h || h.bet !== null || b.was !== x.i || !isCap(p, h.cap)) return;
+    const E = b.v && typeof b.v === 'object' ? Object.entries(b.v) : [], sum = E.reduce((s, [, v]) => s + v, 0);
+    if (b.v !== 0 && !(E.length && E.length <= 46 && E.every(([k, v]) => SPOT.test(k) && Number.isInteger(v) && v > 0 && (k[0] !== 'n' || v <= PTS.number)) && sum <= h.max)) return;
+    h.spots = Object.fromEntries(E); h.bet = sum; allBet() ? this.spin() : push(); },
+  next() { const x = S.x; if (x.stage === 'bet') this.spin(); else if (x.stage === 'done') this.turn(); },
+  tv() { return { ...S.x, hands: Object.fromEntries(Object.entries(S.x.hands).map(([t, { cap, max, ...h }]) => [t, { ...h, who: players.get(cap)?.name }])) }; },
+  phone(p) { const x = S.x, h = x.hands[p.team]; return { stage: x.stage, i: x.i, of: x.of, quit: x.quit, num: x.stage === 'done' ? x.num : null, h: h ? { ...h, cap: undefined } : null, mine: !!h && isCap(p, h.cap), who: players.get(h?.cap)?.name }; } },
+
 count: {
   start() { S.x = { stage: 'bid', bid: 0, team: null, ch: null, tally: 0 }; setTimer(45, () => this.dare(null)); },
-  dare(ch) { const x = S.x; if (x.team === null) { x.msg = 'Никой не посмя.'; return reveal(); } x.ch = ch; x.stage = 'ready'; const o = ch ?? active().find(t => t !== x.team); x.judge = o === undefined ? null : captain(o); stopTimer(); later(5000, () => this.run()); push(); },
+  dare(ch) { const x = S.x; if (x.team === null) { x.msg = 'Никой не посмя.'; return reveal(); } x.ch = ch; x.stage = 'ready'; const o = ch ?? active().find(t => t !== x.team); x.judge = o === undefined || masters.size ? null : captain(o); stopTimer(); later(5000, () => this.run()); push(); },
   run() { S.x.stage = 'count'; setTimer(Q().time || 30, () => this.end(false), 2500); push(); },
-  end(win) { const x = S.x; if (x.stage !== 'count') return; x.win = win; if (win) S.gains = { [x.team]: 1000 }; else S.gains = Object.fromEntries((x.ch !== null ? [x.ch] : active().filter(t => t !== x.team)).map(t => [t, 1000])); apply(1); reveal(); },
+  end(win) { const x = S.x; if (x.stage !== 'count') return; x.win = win; if (win) S.gains = { [x.team]: PTS.full }; else S.gains = Object.fromEntries((x.ch !== null ? [x.ch] : active().filter(t => t !== x.team)).map(t => [t, PTS.full])); apply(1); reveal(); },
   tick(v) { const x = S.x; x.tally = Math.max(0, x.tally + (v > 0 ? 1 : -1)); if (x.tally >= x.bid) this.end(true); else push(); },
   act(p, b) { const x = S.x;
     if (x.stage === 'bid' && b.do === 'bid' && [1, 2, 5].includes(b.v) && x.team !== p.team && b.was === x.bid) { x.bid += b.v; x.team = p.team; setTimer(25, () => this.dare(null)); push(); }
     if (x.stage === 'bid' && b.do === 'dare' && x.team !== null && x.team !== p.team && b.was === x.bid) this.dare(p.team);
-    if (x.stage === 'count' && b.do === 'tick' && p.team !== x.team && isCap(p, x.judge)) this.tick(b.v); },
+    if (x.stage === 'count' && b.do === 'tick' && p.team !== x.team && x.judge && isCap(p, x.judge)) this.tick(b.v); },
   next() { const x = S.x; if (x.stage === 'bid') this.dare(null); else if (x.stage === 'ready') this.run(); else this.end(false); },
   tv: () => ({ ...S.x, judgeName: players.get(S.x.judge)?.name }),
-  phone(p) { const x = S.x; return { stage: x.stage, bid: x.bid, lead: x.team === p.team, team: x.team === null ? null : teams[x.team].name, tally: x.stage === 'count' ? x.tally : 0, judge: x.team !== p.team && x.stage !== 'bid' && isCap(p, x.judge), who: players.get(x.judge)?.name }; } },
+  phone(p) { const x = S.x; return { stage: x.stage, bid: x.bid, lead: x.team === p.team, team: x.team === null ? null : teams[x.team].name, tally: x.stage === 'count' ? x.tally : 0, judge: x.team !== p.team && x.stage !== 'bid' && !!x.judge && isCap(p, x.judge), who: players.get(x.judge)?.name }; } },
 
-explain: {
-  start(q) { const pool = q.again && guessed.length >= 4 ? guessed : q.names; unseen = shuffle([...new Set(pool)]); if (!q.again) guessed = []; S.x = { order: active().sort((a, b) => teams[a].score - teams[b].score), i: -1, again: !!q.again }; this.turn(); },
-  turn() { const x = S.x; stopTimer(); if (++x.i >= x.order.length) return advance(); const t = x.order[x.i]; Object.assign(x, { stage: 'ready', team: t, g: captain(t), got: [], passed: [], cur: null }); },
-  draw() { const x = S.x; if (!unseen.length) { if (x.passed.length) { unseen = shuffle(x.passed); x.passed = []; } else return this.stop(); } x.cur = unseen.pop(); },
+explain: {      // x.piles = купчинка имена за всеки отбор; x.list = минаналите през този ход: { n: име, ok: познато ли е }
+  start(q) { const names = shuffle([...new Set(q.again && guessed.length >= 4 ? guessed : q.names)]), order = active().sort((a, b) => teams[a].score - teams[b].score), hands = shuffle([...order]); if (!q.again) guessed = [];
+    S.x = { order, i: -1, again: !!q.again, piles: Object.fromEntries(hands.map((t, k) => [t, names.filter((_, n) => n % hands.length === k)])), list: [] }; this.turn(); },
+  turn() { const x = S.x; stopTimer(); if (!x.again) guessed.push(...x.list.filter(y => y.ok).map(y => y.n)); if (++x.i >= x.order.length) return advance(); const t = x.order[x.i]; Object.assign(x, { stage: 'ready', team: t, g: captain(t), list: [], cur: null, gain: 0 }); },
+  hits: () => S.x.list.filter(y => y.ok).length,
+  draw() { const x = S.x; if (!x.piles[x.team].length) x.piles[x.team] = shuffle(x.list.filter(y => !y.ok).map(y => y.n)); if (!x.piles[x.team].length) return this.stop(); x.cur = x.piles[x.team].pop(); },      // свършат ли, пасуваните се връщат
+  mark(n, ok) { const y = S.x.list.find(z => z.n === n); if (y) y.ok = ok; else S.x.list.push({ n, ok }); },
   run() { S.x.stage = 'go'; this.draw(); if (S.x.stage === 'go') setTimer(Q().time || 60, () => { this.stop(); push(); }); },
-  stop() { const x = S.x; if (x.stage !== 'go') return; stopTimer(); x.stage = 'done'; if (x.cur && !x.got.includes(x.cur)) unseen.unshift(x.cur); unseen.unshift(...x.passed); x.gain = 200 * x.got.length; teams[x.team].score += x.gain; },
-  helper(p) { const x = S.x; return p.id !== x.g && (p.team === x.team || on(x.team).length < 2); },
-  act(p, b) { const x = S.x; if (b.do === 'go' && x.stage === 'ready' && p.team === x.team) { this.run(); push(); }
-    if (x.stage === 'go' && this.helper(p) && b.was === x.cur && ['hit', 'pass'].includes(b.do)) { if (b.do === 'hit') { x.got.push(x.cur); if (!x.again) guessed.push(x.cur); } else x.passed.push(x.cur); x.cur = null; this.draw(); push(); } },
+  stop() { const x = S.x; if (x.stage !== 'go') return; stopTimer(); x.stage = 'done'; if (x.cur) this.mark(x.cur, false); x.cur = null; this.score(); },
+  score() { const x = S.x, g = PTS.name * this.hits(); teams[x.team].score = Math.max(0, teams[x.team].score + g - x.gain); x.gain = g; },
+  fix(i) { const y = S.x.stage === 'done' && S.x.list[i]; if (y) { y.ok = !y.ok; this.score(); } },      // поправка от телевизора след края на времето
+  teller(p) { return p.team === S.x.team && isCap(p, S.x.g); },      // той вижда името, обяснява и цъка
+  act(p, b) { const x = S.x; if (b.do === 'go' && x.stage === 'ready' && this.teller(p)) { this.run(); push(); }
+    if (x.stage === 'go' && this.teller(p) && b.was === x.cur && ['hit', 'pass'].includes(b.do)) { this.mark(x.cur, b.do === 'hit'); x.cur = null; this.draw(); push(); } },
   next() { const x = S.x; if (x.stage === 'ready') this.run(); else if (x.stage === 'go') this.stop(); else this.turn(); },
-  tv: () => { const { cur, order, passed, ...x } = S.x; return { ...x, got: x.stage === 'done' ? x.got : x.got.length, who: players.get(x.g)?.name }; },
-  phone(p) { const x = S.x; return { stage: x.stage, i: x.i, role: p.id === x.g ? 'guess' : this.helper(p) ? 'help' : 'watch', ours: p.team === x.team, who: players.get(x.g)?.name, cur: x.stage === 'go' ? x.cur : null, n: x.got.length }; } },
+  tv() { const { cur, order, piles, list, ...x } = S.x; return { ...x, n: this.hits(), list: x.stage === 'done' ? list : null, who: players.get(x.g)?.name }; },
+  phone(p) { const x = S.x; return { stage: x.stage, i: x.i, role: this.teller(p) ? 'tell' : p.team === x.team ? 'guess' : 'watch', ours: p.team === x.team, who: players.get(x.g)?.name, cur: x.stage === 'go' && (this.teller(p) || p.team !== x.team) ? x.cur : null, n: this.hits() }; } },
 
 gallery: {
   LINES: [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]],
   line(c) { return this.LINES.some(l => l.every(i => c[i])); },
-  start(q) { clearPhotos(); S.x = { stage: 'hunt', cards: Object.fromEntries(active().map(t => [t, {}])), first: null, nah: {}, love: {}, i: -1 }; setTimer(q.time || 240, () => this.next(), 5000); },
+  start(q) { clearPhotos(); q.cells = shuffle([...q.cells]); S.x = { stage: 'hunt', cards: Object.fromEntries(active().map(t => [t, {}])), first: null, nah: {}, love: {}, i: -1 }; setTimer(q.time || 240, () => this.next(), 5000); },
   upload(p, cell, buf) { const x = S.x; if (S.phase !== 'open' || Q().type !== 'gallery' || x.stage !== 'hunt' || !x.cards[p.team] || !(cell >= 0 && cell < 9)) return false;
     const old = x.cards[p.team][cell]; if (old) { URL.revokeObjectURL(photos.get(old)?.url); photos.delete(old); } const id = newId(9); photos.set(id, { buf, url: URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })) }); x.cards[p.team][cell] = id;
     if (x.first === null && this.line(x.cards[p.team])) x.first = p.team; if (Object.values(x.cards).every(c => Object.keys(c).length === 9)) this.next(); push(); return true; },
@@ -147,11 +239,11 @@ gallery: {
   end() { const x = S.x; if (x.stage === 'sum') return; x.stage = 'sum'; S.gains = {}; x.sum = {};
     let best = null, bv = 0; for (const f of this.all()) { const v = Object.values(x.love).filter(l => l === f.id).length / Math.max(1, active().filter(t => t !== f.t).reduce((s, t) => s + on(t).length, 0)); if (v > bv) { bv = v; best = f; } }
     x.best = best;
-    for (const t in x.cards) { const v = {}; for (const c in x.cards[t]) if (this.ok(t, c)) v[c] = 1; const n = Object.keys(v).length, line = this.line(v), parts = [[`${n} снимки`, n * 100]];
-      if (n === 9) parts.push(['Пълна карта', 1500]); else if (line) parts.push(['Ред от три', 500]); if (x.first === +t && line) parts.push(['Първо бинго', 500]); if (best?.t === +t) parts.push(['Най-смешна снимка', 500]);
+    for (const t in x.cards) { const v = {}; for (const c in x.cards[t]) if (this.ok(t, c)) v[c] = 1; const n = Object.keys(v).length, line = this.line(v), parts = [[`${n} снимки`, n * PTS.photo]];
+      if (n === 9) parts.push(['Пълна карта', PTS.card]); else if (line) parts.push(['Ред от три', PTS.line]); if (x.first === +t && line) parts.push(['Първо бинго', PTS.first]); if (best?.t === +t) parts.push(['Най-смешна снимка', PTS.funny]);
       x.sum[t] = parts; S.gains[t] = parts.reduce((s, y) => s + y[1], 0); }
     apply(1); reveal(); },
-  tv() { const x = S.x; return { stage: x.stage, i: x.i, first: x.first, cards: Object.fromEntries(Object.entries(x.cards).map(([t, c]) => [t, x.stage === 'hunt' ? Object.fromEntries(Object.keys(c).map(k => [k, 1])) : c])), rej: x.stage === 'review' ? Object.keys(x.cards).filter(t => x.cards[t][x.i] && !this.ok(t, x.i)).map(Number) : [], sum: x.sum, best: x.best }; },
+  tv() { const x = S.x; return { stage: x.stage, i: x.i, first: x.first, cards: Object.fromEntries(Object.entries(x.cards).map(([t, c]) => [t, x.stage === 'hunt' ? Object.fromEntries(Object.keys(c).map(k => [k, 1])) : c])), hid: x.stage === 'review' ? Object.keys(x.cards).filter(t => (x.hid || []).includes(t + ':' + x.i)).map(Number) : [], rej: x.stage === 'review' ? Object.keys(x.cards).filter(t => x.cards[t][x.i] && !this.ok(t, x.i)).map(Number) : [], sum: x.sum, best: x.best }; },
   phone(p) { const x = S.x; return { stage: x.stage, i: x.i, mine: x.stage === 'hunt' ? x.cards[p.team] || {} : null,
     judge: x.stage === 'review' ? Object.keys(x.cards).filter(t => +t !== p.team && x.cards[t][x.i]).map(t => ({ t: +t, name: teams[t].name, nah: (x.nah[t + ':' + x.i] || []).includes(p.id) })) : null,
     pick: x.stage === 'best' ? this.all().filter(f => f.t !== p.team).map(f => f.id) : null, love: x.love[p.id] }; } } };
@@ -161,28 +253,34 @@ function host(b) {
   if (b.do === 'next') return b.at === at() ? next() : 0;
   if (b.do === 'kick') { const p = players.get(b.id); if (p) { players.delete(b.id); for (const s of p.streams) { s.send({ gone: true }); } } }
   if (b.do === 'teams' && S.phase === 'lobby' && [2, 3, 4].includes(b.n)) { teams = LOOK.slice(0, b.n).map(([name, color], i) => teams[i] || { name, color, score: 0, turn: 0 }); let i = 0; for (const p of players.values()) if (p.team >= b.n) p.team = i++ % b.n; }
-  if (b.do === 'skip' && ['round', 'open', 'wager', 'reveal'].includes(S.phase)) endRound();
-  if (b.do === 'goto' && rounds[b.r] && playable(b.r).length && active().length > 1) { if (['open', 'wager', 'reveal'].includes(S.phase)) done.add(S.r); openRound(b.r); }
-  if (b.do === 'score' && teams[b.t] && [100, -100].includes(b.v)) teams[b.t].score = Math.max(0, teams[b.t].score + b.v);
+  if (b.do === 'skip' && ['round', 'read', 'open', 'wager', 'reveal'].includes(S.phase)) S.back ? step() : endRound();
+  if (b.do === 'goto' && rounds[b.r] && playable(b.r).length && active().length > 1) { if (rounds[b.r].bonus) callBonus(b.r); else { if (S.back ? ['next', 'same', 'end'].includes(S.back.then) : ['read', 'open', 'wager', 'reveal'].includes(S.phase)) done.add(S.back?.r ?? S.r); openRound(b.r); } }
+  if (b.do === 'score' && teams[b.t] && [1, -1, 5, -5].includes(b.v)) teams[b.t].score = Math.max(0, teams[b.t].score + b.v);
   if (b.do === 'reset') { stopTimer(); S = fresh(); done = new Set(); ice = null; guessed = []; clearPhotos(); for (const t of teams) t.score = 0; }
   if (b.do === 'toggle') toggle(b.t);
-  if (b.do === 'judge' && S.phase === 'open') judge(!!b.ok);
+  if (b.do === 'award') award(b.t);
+  if (b.do === 'replay') cue++;
+  if (b.do === 'hide' && S.x?.stage === 'review') { const k = b.t + ':' + S.x.i, h = S.x.hid ||= []; h.includes(k) ? h.splice(h.indexOf(k), 1) : h.push(k); }
+  if (b.do === 'fix' && S.phase === 'open' && Q().type === 'explain') MOD.explain.fix(b.i);
   if (b.do === 'tick' && S.phase === 'open' && S.x?.stage === 'count' && Q().type === 'count') return MOD.count.tick(b.v);
   push(); }
 function toggle(t) { if (S.phase === 'reveal' && ['text', 'link'].includes(Q().type) && t in S.answers) { apply(-1); S.ok[t] = !S.ok[t]; S.total = (Q().time ?? TIME[Q().type]) * 1000; grade(); S.total = 0; apply(1); } }
-function judge(ok) { if (!S.buzz) return; const t = players.get(S.buzz)?.team; if (t === undefined) { S.buzz = null; return; } if (ok) { S.gains = { [t]: 1000 }; apply(1); go('reveal'); } else { S.locked.push(t); S.buzz = null; } }
+// Копчето: водещият решава от телевизора кой отбор взима точките; -1 = никой, въпросът продължава и всички, включително този отбор, могат да натиснат пак
+function award(t) { if (S.phase !== 'open' || Q().type !== 'buzzer' || !S.buzz) return;
+  if (isTeam(t)) { S.gains = { [t]: Q().clues ? linkPts(zoomEl(), Q().clues.length) : PTS.full }; apply(1); return reveal(); }
+  S.buzz = null; zoomGo(); }
 
 function play(p, b) {
-  if (b.do === 'next') { const quick = S.phase === 'open' && !['slot', 'explain', 'gallery'].includes(Q().type); if (b.at === at() && !quick && !(S.x && ['hunt', 'go', 'best', 'spin'].includes(S.x.stage)) && S.phase !== 'wager' && S.phase !== 'final' && Date.now() - S.since > 1200) next(); return; }
+  if (b.do === 'next') { if (led || S.phase === 'read' || S.phase === 'lobby' && !allNamed()) return; const quick = S.phase === 'open' && !['slot', 'explain', 'gallery'].includes(Q().type); if (b.at === at() && !quick && !(S.x && (['hunt', 'go', 'best', 'spin'].includes(S.x.stage) || Q().type === 'explain' && S.x.stage === 'done')) && S.phase !== 'wager' && S.phase !== 'final' && Date.now() - S.since > 1200) next(); return; }
   if (b.do === 'team' && S.phase === 'lobby' && isTeam(b.v)) { p.team = b.v; return push(); }
-  if (b.do === 'rename' && S.phase === 'lobby') { const n = String(b.v || '').trim().slice(0, 18); if (n && !teams.some((t, i) => i !== p.team && t.name === n)) teams[p.team].name = n; return push(); }
+  if (b.do === 'rename' && S.phase === 'lobby') { const n = String(b.v || '').trim().slice(0, 18); if (n && !teams.some((t, i) => i !== p.team && t.name === n)) Object.assign(teams[p.team], { name: n, named: true }); return push(); }
   if (b.do === 'admit' && S.phase === 'reveal' && b.v !== p.team && S.ok[b.v] === false) { toggle(b.v); return push(); }
   if (b.qid !== qid()) return;
-  if (S.phase === 'wager') { if (b.do === 'wager' && [0, .25, .5, 1].includes(b.v) && !(p.team in S.wagers) && isCap(p, S.cap[p.team])) { S.wagers[p.team] = Math.round(Math.max(teams[p.team].score, 500) * b.v); checkAll(); } return; }
+  if (S.phase === 'wager') { if (b.do === 'wager' && [0, .25, .5, 1].includes(b.v) && !(p.team in S.wagers) && isCap(p, S.cap[p.team])) { S.wagers[p.team] = Math.round(Math.max(teams[p.team].score, PTS.free) * b.v); checkAll(); } return; }
   if (S.phase !== 'open') return; const q = Q();
   if (S.frozen === p.team && Date.now() - S.since < 5000 && b.do !== 'tick') return;
   if (MOD[q.type]) return MOD[q.type].act(p, b);
-  if (q.type === 'buzzer') { if (b.do === 'buzz' && !S.buzz && !S.locked.includes(p.team)) { S.buzz = p.id; push(); } if (b.do === 'judge' && S.buzz && players.get(S.buzz)?.team !== p.team) { judge(!!b.v); push(); } return; }
+  if (q.type === 'buzzer') { if (b.do === 'buzz' && !S.buzz) { S.buzz = p.id; zoomStop(); push(); } return; }
   const key = avg(q) ? p.id : p.team; if (b.do !== 'answer' || key in S.answers) return;
   let v = b.v; const n = S.perm.length, int = x => Number.isInteger(x) && x >= 0 && x < n;
   if (q.type === 'choice' && !int(v)) return;
@@ -194,56 +292,71 @@ function play(p, b) {
 
 // --- какво вижда всеки екран ---
 function base() { const rd = rounds[S.r], s = { phase: S.phase, at: at(), qid: qid(), round: { title: rd.title, how: rd.how, color: rd.color, bonus: rd.bonus, n: rounds.slice(0, S.r + 1).filter(r => !r.bonus).length, of: rounds.filter(r => !r.bonus).length }, total: S.total, left: S.total ? Math.max(0, S.t0 + S.total - Date.now()) : 0 };
-  s.teams = teams.map(({ name, color, score }, i) => ({ name, color, score, gain: S.phase === 'reveal' ? S.gains[i] || 0 : 0 }));
-  if (['open', 'reveal', 'wager'].includes(S.phase)) { const q = Q(); s.q = { type: q.type, n: S.q + 1, of: S.qs.length, wager: !!q.wager, category: q.category, mult: q.mult, one: !avg(q) };
+  s.teams = teams.map(({ name, color, score, named }, i) => ({ name, color, score, named: !!named, sound: sounds[i]?.v || 0, gain: S.phase === 'reveal' ? S.gains[i] || 0 : 0 }));
+  if (['read', 'open', 'reveal', 'wager'].includes(S.phase)) { const q = Q(); s.q = { type: q.type, n: S.q + 1, of: S.qs.length, wager: !!q.wager, category: q.category, mult: q.mult, one: !avg(q) };
     if (S.phase !== 'wager') { Object.assign(s.q, { text: q.q, unit: q.unit, under: q.under, cells: q.cells }); if (q.options || q.items) s.q.options = S.perm.map(i => (q.options || q.items)[i]); if (q.type === 'vote') s.q.people = [...players.values()].map(p => ({ id: p.id, name: p.name, face: p.face })); } }
   return s; }
-function tvView() { const s = base(); s.frozen = S.frozen;
+let cue = 0;
+function tvView() { const s = base(); s.host = masters.size > 0; s.cue = cue; s.frozen = S.frozen;
   s.players = [...players.values()].map(p => ({ id: p.id, name: p.name, face: p.face, team: p.team, on: !!p.streams.size, done: p.id in S.answers }));
-  s.teams.forEach((t, i) => { t.done = S.phase === 'wager' ? i in S.wagers : i in S.answers; t.locked = S.locked.includes(i); t.cap = S.phase === 'wager' ? players.get(S.cap[i])?.name : null; });
-  s.menu = rounds.map((r, i) => ({ i, title: r.title, bonus: !!r.bonus, done: done.has(i), n: playable(i).length }));
+  s.teams.forEach((t, i) => { t.done = S.phase === 'wager' ? i in S.wagers : i in S.answers; t.cap = S.phase === 'wager' ? players.get(S.cap[i])?.name : null; });
+  s.menu = rounds.map((r, i) => ({ i, title: r.title, bonus: !!r.bonus, done: r.bonus ? !!playable(i).length && !bonusLeft(i).length : done.has(i), n: playable(i).length }));
   s.buzz = S.buzz;
-  if (s.q && S.phase !== 'wager') { const q = Q(); for (const k of ['image', 'audio', 'mix', 'emoji', 'melody', 'fx', 'speed', 'start', 'length', 'clues']) if (q[k] !== undefined) s.q[k] = q[k];
+  if (s.q && S.phase !== 'wager') { const q = Q(); for (const k of ['lyrics', 'image', 'audio', 'mix', 'emoji', 'melody', 'fx', 'speed', 'start', 'length', 'clues']) if (q[k] !== undefined) s.q[k] = q[k];
+    if (q.clues && S.zoom) s.clk = { el: zoomEl(), run: !!S.zoom.run };
+    if (q.zoom) s.zoom = { ...q.zoom, el: zoomEl(), run: !!S.zoom?.run };
     if (S.x && MOD[q.type]) s.x = MOD[q.type].tv();
-    if (S.phase === 'reveal') { Object.assign(s.q, { answer: q.type === 'order' ? q.items : q.answer, note: q.note, revealImage: q.revealImage }); s.answers = Object.fromEntries(Object.entries(S.answers).map(([k, a]) => [k, { v: a.v, by: a.by, ok: S.ok[k] }])); } }
+    if (S.phase === 'reveal') { Object.assign(s.q, { answer: q.type === 'order' ? q.items : q.answer, note: q.note, revealImage: q.revealImage, split: q.split }); s.answers = Object.fromEntries(Object.entries(S.answers).map(([k, a]) => [k, { v: a.v, by: a.by, ok: S.ok[k] }])); } }
   return s; }
+// телефонът на водещия: всичко от телевизора плюс верния отговор и тайните бележки
+function masterView(tv) { const { zoom, clk, ...s } = tv, q = S.phase === 'lobby' ? null : Q(); if (!s.q) return s; const opts = q.options || q.items;
+  s.m = { text: q.q, story: q.story, secret: q.secret, note: q.note, options: q.options ? S.perm.map(i => opts[i]) : null, answer: q.type === 'order' ? q.items.map((y, i) => i + 1 + '. ' + y).join('  ') : q.answer, unit: q.unit, accept: q.accept, cur: q.type === 'explain' && S.x?.stage === 'go' ? S.x.cur : null, who: S.x ? players.get(S.x.cap)?.name : null }; return s; }
 function phoneView(p) { const s = base(), q = S.qs[S.q], t = p.team; s.me = { name: p.name, face: p.face, team: t, score: teams[t].score, rank: 1 + teams.filter(x => x.score > teams[t].score).length };
-  s.mates = mem(t).map(x => x.name); s.go = S.phase === 'lobby' ? active().length > 1 : ['round', 'reveal', 'scores'].includes(S.phase) && !(S.phase === 'scores' && false);
-  if (S.phase === 'wager') { const i = isCap(p, S.cap[t]); s.mine = i; s.who = players.get(S.cap[t])?.name; s.stake = Math.max(teams[t].score, 500); s.done = t in S.wagers; }
+  s.mates = mem(t).map(x => x.name); s.led = led; s.go = led ? false : S.phase === 'lobby' ? active().length > 1 && allNamed() : ['round', 'reveal', 'scores'].includes(S.phase) && !(S.phase === 'scores' && false);
+  if (S.phase === 'wager') { const i = isCap(p, S.cap[t]); s.mine = i; s.who = players.get(S.cap[t])?.name; s.stake = Math.max(teams[t].score, PTS.free); s.done = t in S.wagers; }
   if (S.phase === 'open') { if (S.frozen === t && !['slot', 'explain'].includes(q.type)) s.ice = Math.max(0, 5000 - (Date.now() - S.since));
     if (MOD[q.type]) s.x = MOD[q.type].phone(p); else { const a = S.answers[avg(q) ? p.id : t]; s.done = !!a; s.by = a && !avg(q) ? { name: a.by, v: q.type === 'choice' ? s.q.options[a.v] : q.type === 'order' ? '' : a.v } : null; }
-    if (q.type === 'buzzer') { s.buzz = S.buzz ? (S.buzz === p.id ? 'me' : players.get(S.buzz)?.team === t ? 'mate' : 'other') : null; s.locked = S.locked.includes(t); s.who = players.get(S.buzz)?.name; } }
+    if (q.type === 'buzzer') { s.buzz = S.buzz ? (S.buzz === p.id ? 'me' : players.get(S.buzz)?.team === t ? 'mate' : 'other') : null; s.who = players.get(S.buzz)?.name; } }
+  if (S.phase === 'reveal' && ['jack', 'roul'].includes(q.type) && S.x) s.x = MOD[q.type].phone(p);
   if (S.phase === 'reveal') { s.gain = S.gains[t] || 0; s.ok = !!S.ok[avg(q) ? p.id : t]; if (['text', 'link'].includes(q.type)) s.admit = ids().filter(o => o !== t && S.ok[o] === false).map(o => ({ t: o, name: teams[o].name, v: S.answers[o].v })); }
   return s; }
 
 // --- запис: ако табът се презареди, играта продължава от същия въпрос ---
-const SAVE = 'mishmash-game', MAXAGE = 12 * 3600e3, sign = () => JSON.stringify(rounds.map(r => [r.title, r.questions.length]));
-function save() { try { const { qs, ...s } = S; localStorage[SAVE] = JSON.stringify({ when: Date.now(), sign: sign(), s, teams, players: [...players.values()].map(({ streams, ...p }) => p), done: [...done], ice, guessed, unseen }); } catch (e) { console.error(e); } }
-function restore() { let d; try { d = JSON.parse(localStorage[SAVE] || 'null'); } catch {} if (!d || Date.now() - d.when > MAXAGE) return false;
+const SAVE = 'mishmash-game', MAXAGE = 12 * 3600e3, sign = () => 'т10' + JSON.stringify(rounds.map(r => [r.title, r.questions.length]));
+function save() { try { const { qs, ...s } = S; localStorage[SAVE] = JSON.stringify({ when: Date.now(), sign: sign(), s, teams, players: [...players.values()].map(({ streams, ...p }) => p), done: [...done], ice, guessed }); } catch (e) { console.error(e); } }
+const soundKey = t => 'mishmash-sound-' + t;
+function setSound(t, b) { sounds[t] = { v: Date.now(), buf: b.slice().buffer }; try { let s = ''; for (const x of b) s += String.fromCharCode(x); localStorage[soundKey(t)] = btoa(s); } catch (e) { console.error(e); } }
+function loadSounds(keep) { for (let t = 0; t < LOOK.length; t++) try { const s = localStorage[soundKey(t)]; if (!s) continue; if (keep) sounds[t] = { v: 1, buf: Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer }; else localStorage.removeItem(soundKey(t)); } catch (e) { console.error(e); } }
+function restore() { let d; try { d = JSON.parse(localStorage[SAVE] || 'null'); } catch {} if (!d || Date.now() - d.when > MAXAGE) { loadSounds(false); return false; } loadSounds(true);
   teams = d.teams; for (const p of d.players) players.set(p.id, { ...p, streams: new Set() });
   if (d.sign !== sign()) { for (const t of teams) t.score = 0; return true; }        // въпросите са сменени: пазим само хората
-  S = { ...fresh(), ...d.s }; done = new Set(d.done); ({ ice, guessed, unseen } = d); S.total = 0; S.qs = S.phase === 'lobby' ? [] : playable(S.r);
-  if (['open', 'wager', 'reveal', 'round'].includes(S.phase) && !S.qs[S.q]) { S.q = 0; S.x = null; S.phase = S.qs.length ? 'round' : 'scores'; }
-  if (['open', 'wager'].includes(S.phase)) { S.phase = 'round'; S.x = null; S.before?.forEach((v, i) => { if (teams[i]) teams[i].score = v; }); }
+  S = { ...fresh(), ...d.s }; done = new Set(d.done); ({ ice, guessed } = d); S.total = 0; S.qs = S.phase === 'lobby' ? [] : S.back ? [resolve(rounds[S.r].questions[S.only])].filter(Boolean) : ordered(S.r, S.order);
+  if (['read', 'open', 'wager', 'reveal', 'round'].includes(S.phase) && !S.qs[S.q]) { S.q = 0; S.x = null; S.phase = S.qs.length ? 'round' : 'scores'; }
+  if (['read', 'open', 'wager'].includes(S.phase)) { S.phase = 'round'; S.x = null; S.before?.forEach((v, i) => { if (teams[i]) teams[i].score = v; }); }
   if (S.phase === 'reveal' && S.x?.best) S.x.best = null;                             // снимките от бингото не се пазят
   return true; }
 
 // --- телефоните ---
 let onView = () => {};
-function push() { save(); onView(tvView()); for (const p of players.values()) if (p.streams.size) { const v = phoneView(p); for (const c of p.streams) c.send(v); } }
-function gone(c) { const p = c.player; if (!p) return; c.player = null; p.streams.delete(c); if (players.has(p.id)) checkAll(); }
+function push() { save(); const tv = tvView(); onView(tv); if (masters.size) { const v = masterView(tv); for (const c of masters) c.send(v); } for (const p of players.values()) if (p.streams.size) { const v = phoneView(p); for (const c of p.streams) c.send(v); } }
+function gone(c) { if (masters.delete(c)) return push(); const p = c.player; if (!p) return; c.player = null; p.streams.delete(c); if (players.has(p.id)) checkAll(); }
 function join(b) { const nm = String(b.name || '').trim().slice(0, 14); if (!nm) return { error: 'Напиши име' };
   if ([...players.values()].some(p => p.name.toLowerCase() === nm.toLowerCase())) return { error: 'Това име вече е заето' };
   if (players.size >= 40) return { error: 'Няма повече места' };
-  const c = ids().map(t => mem(t).length), p = { id: newId(4), key: newId(12), name: nm, face: String(b.face || '🎉').slice(0, 8), team: c.indexOf(Math.min(...c)), streams: new Set() };
+  if (S.phase !== 'lobby' && !isTeam(b.team)) return { choose: teams.map(({ name, color }) => ({ name, color })) };       // закъснелият сам избира при кого е
+  const c = ids().map(t => mem(t).length), p = { id: newId(4), key: newId(12), name: nm, face: String(b.face || '🎉').slice(0, 8), team: isTeam(b.team) ? b.team : c.indexOf(Math.min(...c)), streams: new Set() };
   players.set(p.id, p); push(); return { id: p.id, key: p.key }; }
 function message(c, m) {
+  if (m.t === 'claim') { if (!invite || m.token !== invite) return c.send({ re: m.n, ok: false }); invite = null; masterKey = newId(16); try { localStorage[MKEY] = masterKey; } catch {} for (const o of masters) o.send({ gone: true }); masters.clear(); return c.send({ re: m.n, ok: true, key: masterKey }); }
+  if (m.t === 'master') { if (!masterKey || m.key !== masterKey) return c.send({ gone: true }); masters.add(c); led = true; return push(); }
+  if (masters.has(c)) return m.t === 'host' && m.b ? host(m.b) : undefined;
   if (m.t === 'join') return c.send({ re: m.n, ...join(m) });
   if (m.t === 'hello') { const p = players.get(m.id); if (!p || p.key !== m.key) return c.send({ gone: true }); gone(c); c.player = p; p.streams.add(c); return push(); }
   const p = c.player; if (!p || !players.has(p.id)) return c.send({ gone: true });
   if (m.t === 'play') return play(p, m);
+  if (m.t === 'sound') { const b = m.buf && new Uint8Array(m.buf), ok = !!b && S.phase === 'lobby' && b.length > 44 && b.length < 4e5 && String.fromCharCode(...b.slice(0, 4)) === 'RIFF'; if (ok) setSound(p.team, b); c.send({ re: m.n, ok }); return push(); }
   if (m.t === 'photo') { const f = photos.get(m.id); return f && c.send({ photo: m.id, buf: f.buf }); }
   if (m.t === 'upload') { const b = m.buf && new Uint8Array(m.buf); return c.send({ re: m.n, ok: !!b && b.length < 6e6 && b[0] === 0xff && b[1] === 0xd8 && MOD.gallery.upload(p, m.cell, b) }); } }
 
-return { host, message, gone, push, restore, photo: id => photos.get(id)?.url || '', start(fn) { onView = fn; push(); } };
+return { invite: () => invite = newId(8), host, message, gone, push, restore, photo: id => photos.get(id)?.url || '', sound: t => sounds[t]?.buf, start(fn) { onView = fn; push(); } };
 })();

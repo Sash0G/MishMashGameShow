@@ -1,0 +1,26 @@
+/* Празничната визия, обща за всички страници. Зарежда се след стиловете на самата страница. */
+@property --c{syntax:'<color>';inherits:true;initial-value:#8e1b2c}
+:root{--gold:#f8cf6a;--night:#070d22;--ink:#1a1226}
+body{background:var(--night);transition:--c .8s}
+h1,.n,h2{font-family:"Yeseva One",Georgia,serif;font-weight:400;letter-spacing:0}
+.gold{color:var(--gold);background:linear-gradient(180deg,#fff3c4 15%,#f8cf6a 50%,#d9972b 90%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;padding-bottom:.12em}
+
+/* небе, гора, сняг */
+#sky,#snow{position:fixed;inset:0;pointer-events:none}#snow{z-index:-1;width:100%;height:100%}
+#sky{z-index:-2;background:radial-gradient(110% 85% at 50% 38%,var(--c),color-mix(in oklab,var(--c) 38%,var(--night)) 72%,var(--night))}
+#sky::after{content:"";position:absolute;inset:auto 0 var(--ground,0px);height:26vh;opacity:.55;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 200'%3E%3Cg fill='%23070d22'%3E%3Cpath d='M0 200v-38q150-34 300-8t300 8v38z'/%3E%3Cpath id='t' d='M60 40l22 38h-11l24 38h-13l28 50H10l28-50H25l24-38H38z'/%3E%3Cuse href='%23t' x='85' y='34'/%3E%3Cuse href='%23t' x='210' y='14'/%3E%3Cuse href='%23t' x='372' y='26'/%3E%3Cuse href='%23t' x='445' y='-4'/%3E%3C/g%3E%3C/svg%3E") bottom/auto 100% repeat-x}
+
+/* лампички */
+.lights{display:block;height:34px;overflow:hidden;pointer-events:none}.lights svg{display:block}
+.lights path{fill:none;stroke:#0d2a1c;stroke-width:2.5}
+.lights ellipse{animation:glow 2.4s infinite alternate ease-in-out}.lights ellipse:nth-of-type(2n){animation-delay:-1.2s}.lights ellipse:nth-of-type(3n){animation-delay:-2s}
+@keyframes glow{from{opacity:.45}to{opacity:1}}
+
+/* отговорите: злато, елха, играчка, лед */
+.o0{background:#f8cf6a}.o1{background:#9adbb0}.o2{background:#ff9f8f}.o3{background:#bfe0ff}
+.o,.opt{position:relative}
+.o::before,.opt::before{content:"";position:absolute;left:.5em;right:.5em;top:-3px;height:13px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 13'%3E%3Cpath fill='%23fff' d='M0 0H120V7Q115 9 110 6Q102 3 96 9Q89 15 81 8Q74 3 66 7Q58 11 51 7Q43 3 36 9Q28 15 20 8Q14 3 8 7Q4 6 0 7z'/%3E%3C/svg%3E") left/120px 13px;background-repeat:round no-repeat;border-radius:6px;pointer-events:none}
+.go{background:linear-gradient(#ffe49a,#f3b83f)}
+@media(prefers-reduced-motion:reduce){.lights ellipse{animation:none}body{transition:none}}
+/* карти за блекджека; --cw е ширината на карта */
+.card21{display:inline-flex;flex:none;flex-direction:column;align-items:flex-start;width:var(--cw);height:calc(var(--cw)*1.4);padding:.06em .16em;border-radius:.3em;background:#fffdf6;color:#1a1226;font-weight:800;font-size:calc(var(--cw)*.34);line-height:1.05;letter-spacing:-.06em;box-shadow:0 .1em .4em #0008;text-align:left}.card21+.card21{margin-left:calc(var(--cw)*-.56)}.card21.red{color:#c4122f}.card21.back{background:repeating-linear-gradient(45deg,#a3162e 0 .3em,#c9364c 0 .6em);border:.12em solid #fffdf6}.card21.new{animation:deal .45s both cubic-bezier(.2,.8,.3,1)}@keyframes deal{from{opacity:0;transform:translateY(-1.6em) rotate(-12deg)}}.hand21{display:flex;justify-content:center}@media(prefers-reduced-motion:reduce){.card21.new{animation:none}}

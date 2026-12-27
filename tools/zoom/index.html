@@ -1,0 +1,50 @@
+<!DOCTYPE html><html lang="bg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Супер зуум</title><link rel="icon" href="data:,">
+<style>*{box-sizing:border-box;min-width:0}body{margin:0;background:#070d22;color:#fff;font:16px/1.4 Rubik,system-ui,sans-serif}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:14px 20px}nav a{color:#fff;text-decoration:none;padding:8px 14px;border-radius:99px;background:#1b2447}nav a[aria-current]{background:#f8cf6a;color:#1a1226;font-weight:700}
+main{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(260px,1fr);gap:20px;padding:0 20px 30px;align-items:start}
+h1{font:400 30px "Yeseva One",Georgia,serif;margin:0 0 4px;color:#f8cf6a}h2{font-size:16px;margin:0 0 6px}p{margin:0 0 12px;color:#c9d0ea}
+#v{display:block;width:100%;aspect-ratio:16/9;background:#070d22;border:2px solid #38446f;border-radius:10px;cursor:grab;touch-action:none}#v.d{cursor:grabbing}#v:fullscreen{border:0;border-radius:0;width:100vw;height:100vh;object-fit:contain}
+#o{display:block;width:100%;touch-action:none;cursor:crosshair;border-radius:8px}
+.r{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 16px;background:#2b3768;color:#fff;cursor:pointer}button.g{background:#f8cf6a;color:#1a1226}button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #fff}
+label{display:block;margin-top:14px}input{width:100%;accent-color:#f8cf6a}#q{font-weight:700}#q.y{color:#9adbb0}#q.n{color:#ffb59f}#tr span{display:inline-flex}#tr button{padding:6px 12px;font-weight:400}#tr button+button{padding:6px 8px;background:none}
+@media(max-width:900px){main{grid-template-columns:1fr}}</style></head><body><nav id="nav"></nav><main><section><h1 id="ti"></h1><p>Това ще се вижда на телевизора. Влачи, за да местиш. Върти колелцето, за да приближиш или отдалечиш.</p><canvas id="v"></canvas>
+<input type="range" id="sc" min="0" max="1000" value="0" aria-label="Момент от отдалечаването"><div class="r"><button class="g" id="pl">▶ Пусни</button><button id="st">Към началото</button><button id="fs">Цял екран</button><button id="tryb">Запомни като опит</button><span id="tm"></span></div><div class="r" id="tr"></div></section>
+<aside><h2>Цялата картина</h2><canvas id="o"></canvas><p style="margin-top:6px">Цъкни, за да преместиш началото там.</p><label>Приближение<input type="range" id="z" min="0" max="1000"></label><div id="q"></div>
+<label>Стои на началото: <b id="hv"></b><input type="range" id="h" min="0" max="15" step="1"></label><label>Отдалечава се за: <b id="dv"></b><input type="range" id="d" min="5" max="120" step="5"></label><div class="r"><button class="g" id="sv">Запази това начало</button></div><p id="ms" role="status" style="margin-top:10px"></p></aside></main>
+<script>
+const $=i=>document.getElementById(i),MIN=480,TV=1920;let P,p,S,W,H,FX,FY,maxL,t=0,playing=0,raf=0,saved={},tries=[];const key=location.pathname.replace(/\//g,'');
+const cache=new Map();
+function tile(l,c,r){const k=`${l}/${c}_${r}`;let e=cache.get(k);if(e){cache.delete(k);cache.set(k,e);return e}
+ const im=new Image();e={im,ok:false};e.done=new Promise(z=>{im.onload=async()=>{try{await im.decode()}catch{}e.ok=true;z();if(!playing)paint()};im.onerror=z});im.src=`/tiles/${p.key}_files/${k}.jpg`;cache.set(k,e);if(cache.size>700)cache.delete(cache.keys().next().value);return e}
+/* парчетата за прозорец R на платно, широко cw */
+function need(R,cw){const l=Math.max(8,Math.min(maxL,maxL+Math.ceil(Math.log2(cw/R.w)-.01))),k=2**(maxL-l),n=512*k,o=[];for(let r=Math.max(0,Math.floor(R.y/n));r*n<Math.min(p.h,R.y+R.h);r++)for(let c=Math.max(0,Math.floor(R.x/n));c*n<Math.min(p.w,R.x+R.w);c++)o.push([l,c,r,n]);return o}
+function render(cv,R){const x=cv.getContext('2d'),f=cv.width/R.w;x.fillStyle='#070d22';x.fillRect(0,0,cv.width,cv.height);x.imageSmoothingQuality='high';
+ const put=([l,c,r,n])=>{const e=tile(l,c,r);if(!e.ok)return;const X=Math.round((c*n-R.x)*f),Y=Math.round((r*n-R.y)*f),X2=Math.round((Math.min(p.w,(c+1)*n)-R.x)*f),Y2=Math.round((Math.min(p.h,(r+1)*n)-R.y)*f);x.drawImage(e.im,X,Y,X2-X,Y2-Y)};
+ const top=need(R,cv.width);if(top.some(a=>!tile(a[0],a[1],a[2]).ok))need(R,cv.width/8).forEach(put);top.forEach(put)}
+/* прозорецът в момент u (0 начало, 1 цялата картина): равномерно отдалечаване за окото */
+function at(u){const w=S.w*(W/S.w)**u,k=W==S.w?0:(w-S.w)/(W-S.w);return{x:S.x+(FX-S.x)*k,y:S.y+(FY-S.y)*k,w,h:w*9/16}}
+const tot=()=>S.hold+S.dur,prog=()=>Math.max(0,Math.min(1,(t-S.hold)/S.dur));
+function clamp(){S.w=Math.max(MIN,Math.min(S.w,p.w,p.h*16/9));S.x=Math.max(0,Math.min(S.x,p.w-S.w));S.y=Math.max(0,Math.min(S.y,p.h-S.w*9/16))}
+const zmax=()=>Math.min(p.w,p.h*16/9);
+function paint(){render($('v'),at(prog()));$('sc').value=t/tot()*1000;$('tm').textContent=`${t.toFixed(0)} от ${tot()} сек.`;if(playing)return;
+ const o=$('o');render(o,{x:0,y:0,w:p.w,h:p.h});const x=o.getContext('2d'),f=o.width/p.w,a=[S.x*f,S.y*f,S.w*f,S.w*9/16*f];x.lineWidth=5;x.strokeStyle='#000';x.strokeRect(...a);x.lineWidth=2.5;x.strokeStyle='#ffe14d';x.strokeRect(...a);
+ $('z').value=1000*Math.log(zmax()/S.w)/Math.log(zmax()/MIN);$('h').value=S.hold;$('d').value=S.dur;$('hv').textContent=S.hold+' сек.';$('dv').textContent=S.dur+' сек.';const ok=S.w>=TV;$('q').className=ok?'y':'n';$('q').textContent=ok?'Напълно остро на Full HD телевизор'+(S.w>=3840?' и на 4K':''):`Прекалено близо: разтегнато ${(TV/S.w).toFixed(1)} пъти, леко замъглено`;
+ try{localStorage['zoom-'+p.key]=JSON.stringify({S,tries})}catch{}}
+function stop(){playing=0;cancelAnimationFrame(raf);$('pl').textContent='▶ Пусни'}
+function edit(f){stop();t=0;f();clamp();$('ms').textContent=dirty()?'Има незапазена промяна.':'Запазено.';paint()}
+const dirty=()=>{const a=saved[p.key];return!a||['x','y','w','hold','dur'].some(k=>Math.abs(a[k]-S[k])>.11)};
+async function play(){if(playing)return stop();if(t>=tot())t=0;const me=playing=Math.random();$('pl').textContent='Зареждам…';const L=new Map();for(let i=0;i<=80;i++)need(at(i/80),$('v').width).forEach(a=>L.set(a.join(),a));await Promise.all([...L.values()].map(a=>tile(a[0],a[1],a[2]).done));if(playing!=me)return;$('pl').textContent='❚❚ Пауза';let last=performance.now();
+ const go=n=>{t=Math.min(tot(),t+Math.max(0,n-last)/1000);last=n;if(t>=tot())stop();paint();if(playing)raf=requestAnimationFrame(go)};raf=requestAnimationFrame(go)}
+function drawTries(){$('tr').innerHTML=tries.map((_,i)=>`<span><button data-i="${i}">Опит ${i+1}</button><button data-x="${i}" aria-label="Махни опит ${i+1}">✕</button></span>`).join('');document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>edit(()=>S={...tries[b.dataset.i]}));document.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{tries.splice(b.dataset.x,1);drawTries();paint()})}
+function drawNav(){$('nav').innerHTML=P.map((a,i)=>`<a href="/${a.key}" ${a==p?'aria-current="page"':''}>${i+1}. ${a.title}${saved[a.key]?' ✓':''}</a>`).join('')}
+(async()=>{P=await(await fetch('/pictures.json')).json();saved=await(await fetch('/starts.json')).json();p=P.find(a=>a.key==key);if(!p)return location.replace('/'+P[0].key);document.title='Супер зуум: '+p.title;$('ti').textContent=p.title;maxL=Math.ceil(Math.log2(Math.max(p.w,p.h)));W=Math.max(p.w,p.h*16/9);H=W*9/16;FX=(p.w-W)/2;FY=(p.h-H)/2;
+ let l={};try{l=JSON.parse(localStorage['zoom-'+p.key]||'{}')}catch{}tries=l.tries||[];S=l.S||saved[p.key]||{x:p.w/2-TV/2,y:p.h/2-TV*9/32,w:TV,hold:3,dur:40};S={...S};clamp();
+ $('v').width=TV;$('v').height=1080;$('o').width=760;$('o').height=Math.round(760*p.h/p.w);if(p.h>p.w)$('o').style.cssText='width:auto;max-width:100%;max-height:46vh';drawNav();drawTries();edit(()=>{});
+ const v=$('v');let g=null;v.onpointerdown=e=>{v.setPointerCapture(e.pointerId);edit(()=>{});g=[e.clientX,e.clientY,S.x,S.y];v.className='d'};v.onpointermove=e=>{if(!g)return;const f=S.w/v.clientWidth;edit(()=>{S.x=g[2]-(e.clientX-g[0])*f;S.y=g[3]-(e.clientY-g[1])*f})};v.onpointerup=v.onpointercancel=()=>{g=null;v.className=''};
+ v.addEventListener('wheel',e=>{e.preventDefault();const b=v.getBoundingClientRect(),a=(e.clientX-b.left)/b.width,c=(e.clientY-b.top)/b.height;edit(()=>{const w=Math.max(MIN,Math.min(zmax(),S.w*2**(e.deltaY*(e.deltaMode?33:1)/500)));S.x+=(S.w-w)*a;S.y+=(S.w-w)*9/16*c;S.w=w})},{passive:false});
+ const o=$('o'),jump=e=>{const b=o.getBoundingClientRect();edit(()=>{S.x=(e.clientX-b.left)/b.width*p.w-S.w/2;S.y=(e.clientY-b.top)/b.height*p.h-S.w*9/32})};o.onpointerdown=e=>{o.setPointerCapture(e.pointerId);jump(e)};o.onpointermove=e=>{if(e.buttons)jump(e)};
+ $('z').oninput=e=>edit(()=>{const w=zmax()/(zmax()/MIN)**(e.target.value/1000);S.x+=(S.w-w)/2;S.y+=(S.w-w)*9/32;S.w=w});$('h').oninput=e=>edit(()=>S.hold=+e.target.value);$('d').oninput=e=>edit(()=>S.dur=+e.target.value);
+ $('sc').oninput=e=>{stop();t=e.target.value/1000*tot();paint()};$('pl').onclick=play;$('st').onclick=()=>{stop();t=0;paint()};$('fs').onclick=()=>v.requestFullscreen();$('tryb').onclick=()=>{tries.push({...S});drawTries();paint()};
+ $('sv').onclick=async()=>{const s={...S};try{const r=await fetch('/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:p.key,...s})});if(!r.ok)throw 0;saved[p.key]=s;drawNav();$('ms').textContent=P.every(a=>saved[a.key])?'Запазено. Всички картини са готови!':'Запазено. Продължи със следващата картина горе.'}catch{$('ms').textContent='Не се запази. Работи ли още сървърът?'}};
+})();
+</script></body></html>

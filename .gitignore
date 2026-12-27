@@ -2,3 +2,6 @@
 media/custom/
 mishmash-snimki*.json
 .DS_Store
+
+# Парчетата на големите картини: само за избора на начало, стотици MB
+tools/zoom/tiles/
