@@ -15,7 +15,7 @@ const ordered = (r, order) => { const all = rounds[r].questions; return (order?.
 const playable = r => rounds[r].questions.map(resolve).filter(Boolean);
 
 // --- състояние ---
-const LOOK = [['Звездите', '#f8cf6a'], ['Елхите', '#9adbb0'], ['Джуджетата', '#ff9f8f'], ['Снежинките', '#bfe0ff']];
+const LOOK = [['Отбор 1', '#f8cf6a'], ['Отбор 2', '#9adbb0'], ['Отбор 3', '#ff9f8f'], ['Отбор 4', '#bfe0ff']];
 let teams = LOOK.slice(0, 2).map(([name, color]) => ({ name, color, score: 0, turn: 0 }));
 const players = new Map(), photos = new Map();
 const sounds = [];                                                                  // звукът на всеки отбор за копчето (WAV)
@@ -328,7 +328,7 @@ const soundKey = t => 'mishmash-sound-' + t;
 function setSound(t, b) { sounds[t] = { v: Date.now(), buf: b.slice().buffer }; try { let s = ''; for (const x of b) s += String.fromCharCode(x); localStorage[soundKey(t)] = btoa(s); } catch (e) { console.error(e); } }
 function loadSounds(keep) { for (let t = 0; t < LOOK.length; t++) try { const s = localStorage[soundKey(t)]; if (!s) continue; if (keep) sounds[t] = { v: 1, buf: Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer }; else localStorage.removeItem(soundKey(t)); } catch (e) { console.error(e); } }
 function restore() { let d; try { d = JSON.parse(localStorage[SAVE] || 'null'); } catch {} if (!d || Date.now() - d.when > MAXAGE) { loadSounds(false); return false; } loadSounds(true);
-  teams = d.teams; for (const p of d.players) players.set(p.id, { ...p, streams: new Set() });
+  teams = d.teams.map((t, i) => t.named ? t : { ...t, name: LOOK[i][0] }); for (const p of d.players) players.set(p.id, { ...p, streams: new Set() });
   if (d.sign !== sign()) { for (const t of teams) t.score = 0; return true; }        // въпросите са сменени: пазим само хората
   S = { ...fresh(), ...d.s }; done = new Set(d.done); ({ ice, guessed } = d); S.total = 0; S.qs = S.phase === 'lobby' ? [] : S.back ? [resolve(rounds[S.r].questions[S.only])].filter(Boolean) : ordered(S.r, S.order);
   if (['read', 'open', 'wager', 'reveal', 'round'].includes(S.phase) && !S.qs[S.q]) { S.q = 0; S.x = null; S.phase = S.qs.length ? 'round' : 'scores'; }
