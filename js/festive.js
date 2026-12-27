@@ -21,6 +21,8 @@ const Festive = (() => {
 })();
 // карти за блекджека: 'A♠'; null е закритата карта. key помни кои вече са раздадени, за да се движат само новите
 const Cards = (() => { let seen = new Set(); return {
+  // какво прави „Напред“ в блекджека: водещият раздава
+  step: x => ({ bet: Object.values(x.hands).some(h => h.bet) ? 'Раздай картите' : 'Никой не залага, приключи', play: 'Стига карти, ред е на дилъра', dealer: x.hid ? 'Обърни картата на дилъра' : x.more ? 'Дай карта на дилъра' : 'Покажи резултата', done: x.i + 1 < x.of ? 'Следваща ръка' : 'Напред' })[x.stage],
   clear() { seen = new Set(); },
   html(list, key) { return `<div class="hand21">${list.map((c, i) => { const k = key + i + c, n = !seen.has(k); seen.add(k); return c ? `<span class="card21 ${/[♥♦]/.test(c) ? 'red' : ''} ${n ? 'new' : ''}"><span>${c.slice(0, -1)}</span><span>${c.slice(-1)}\ufe0e</span></span>` : `<span class="card21 back ${n ? 'new' : ''}"></span>`; }).join('')}</div>`; } }; })();
 // рулетката: редът на числата по колелото, цветовете и имената на залозите
