@@ -33,6 +33,7 @@ function draw(){const p=s.phase,q=s.q,x=s.x,M=s.m||{};document.body.style.setPro
  if(p=='open'&&s.total)h+='<div class="two"><button class="s" data-tm="30">⏱ +30 сек.</button><button class="s" data-tm="60">⏱ +1 мин.</button></div>';
  if(q){if(M.story)h+=`<div class="card secret"><b>${p=='read'?'ПРОЧЕТИ НА ГЛАС':'ИСТОРИЯТА'}</b><p class="story">${esc(M.story)}</p></div>`;
   if(p=='wager')h+=`<p>Темата е „${esc(q.category)}“. ${s.teams.map(t=>`${esc(t.name)}: ${t.done?'заложиха':esc(t.cap||'')+' мисли'}`).join('. ')}</p>`;
+  if(M.set)h+=`<div class="card secret"><b>${esc(M.set)}</b></div>`;
   if(M.text&&q.type!='slot')h+=`<h1>${esc(M.text)}</h1>`;
   if(q.lyrics)h+=`<div class="card" style="white-space:pre-line">${esc(q.lyrics)}</div>`;
   if(M.options)h+=`<div class="stack">${M.options.map((o,i)=>`<div class="op ${o==M.answer?'ok':''}"><span>${o==M.answer?'✓ ':''}${esc(o)}</span><span>${s.answers?Object.entries(s.answers).filter(([,a])=>a.v==i).map(([id])=>q.one?esc(T(id)?.name):pl(id)?.face||'').join(' '):''}</span></div>`).join('')}</div>`;

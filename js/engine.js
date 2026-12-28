@@ -71,12 +71,14 @@ function callBonus(r) { const all = rounds[r].questions.map((_, i) => i).filter(
 // --- водещият: един телефон с тайна покана от телевизора ---
 const MKEY = 'mishmash-master', masters = new Set(); let invite = null, led = false, masterKey = null; try { masterKey = localStorage[MKEY] || null; } catch {}
 const allNamed = () => active().every(t => teams[t].named && pics[t]);                  // име и снимка; водещият може да пусне играта и без тях
-function openRound(r) { stopTimer(); const order = rounds[r].shuffle ? shuffle(rounds[r].questions.map((_, i) => i)) : null; Object.assign(S, { r, q: 0, order, back: null, only: null, qs: ordered(r, order), x: null }); if (S.qs.length) go('round'); }
+function openRound(r) { stopTimer(); const all = rounds[r].questions.map((_, i) => i), end = rounds[r].finale ? all.splice(-1) : [], order = rounds[r].shuffle ? [...shuffle(all), ...end] : null; Object.assign(S, { r, q: 0, order, back: null, only: null, qs: ordered(r, order), x: null }); if (S.qs.length) go('round'); }
 const endRound = () => { stopTimer(); done.add(S.r); S.x = null; go(nextMain() < 0 ? 'final' : 'scores'); };
 const advance = () => S.back || S.q + 1 < S.qs.length ? step('next') : endRound();
 function startQ() { S.before = teams.map(t => t.score); const q = Q(), n = (q.options || q.items || []).length; stopTimer();
   Object.assign(S, { answers: {}, gains: {}, ok: {}, wagers: {}, buzz: null, x: null, cap: {}, size: ids().map(t => Math.max(1, on(t).length)) });
   S.perm = [...Array(n).keys()]; if (n > 2) do shuffle(S.perm); while (q.type === 'order' && S.perm.every((x, i) => x === i));
+  // всеки отбор вижда отговорите в свой ред: завъртени така, че един и същ отговор да е на различно място при всеки
+  const mix = shuffle([...Array(n).keys()]), turn = shuffle([...Array(n).keys()]); S.tperm = q.type === 'choice' && n > 2 ? ids().map(t => mix.map((_, i) => mix[(i + turn[t % n]) % n])) : null;
   if (q.story) go('read'); else begin(q); }
 function begin(q) { if (q.wager) { go('wager'); for (const t of ids()) S.cap[t] = captain(t); } else openQ(); }
 // часовникът на картината, който спира при натискане: el = изминали ms, run = кога е тръгнало за последно (null = спряно)
@@ -282,7 +284,7 @@ function play(p, b) {
   if (q.type === 'buzzer') { if (b.do === 'buzz' && !S.buzz) { S.buzz = p.id; zoomStop(); push(); } return; }
   const key = avg(q) ? p.id : p.team; if (b.do !== 'answer' || key in S.answers) return;
   let v = b.v; const n = S.perm.length, int = x => Number.isInteger(x) && x >= 0 && x < n;
-  if (q.type === 'choice' && !int(v)) return;
+  if (q.type === 'choice') { if (!int(v)) return; if (S.tperm) v = S.perm.indexOf(S.tperm[p.team][v]); }      // пази се мястото от телевизора
   if (q.type === 'text' || q.type === 'link') { v = String(v ?? '').trim().slice(0, 80); if (!v) return; }
   if (q.type === 'number') { v = parseFloat(String(v).replace(/\s/g, '').replace(',', '.')); if (!Number.isFinite(v)) return; }
   if (q.type === 'order' && !(Array.isArray(v) && v.length === n && new Set(v).size === n && v.every(int))) return;
@@ -308,11 +310,12 @@ function tvView() { const s = base(); s.host = masters.size > 0; s.cue = cue;
   return s; }
 // телефонът на водещия: всичко от телевизора плюс верния отговор и тайните бележки
 function masterView(tv) { const { zoom, ...s } = tv, q = S.phase === 'lobby' ? null : Q(); if (!s.q) return s; const opts = q.options || q.items;
-  s.m = { text: q.q, story: q.story, secret: q.secret, note: q.note, options: q.options ? S.perm.map(i => opts[i]) : null, answer: q.type === 'order' ? q.items.map((y, i) => i + 1 + '. ' + y).join('  ') : q.answer, unit: q.unit, accept: q.accept, cur: q.type === 'explain' && S.x?.stage === 'go' ? S.x.cur : null, who: S.x ? players.get(S.x.cap)?.name : null }; return s; }
+  s.m = { text: q.q, set: q.clues ? q.slotTitle : undefined, story: q.story, secret: q.secret, note: q.note, options: q.options ? S.perm.map(i => opts[i]) : null, answer: q.type === 'order' ? q.items.map((y, i) => i + 1 + '. ' + y).join('  ') : q.answer, unit: q.unit, accept: q.accept, cur: q.type === 'explain' && S.x?.stage === 'go' ? S.x.cur : null, who: S.x ? players.get(S.x.cap)?.name : null }; return s; }
 function phoneView(p) { const s = base(), q = S.qs[S.q], t = p.team; s.me = { name: p.name, face: p.face, team: t, score: teams[t].score, rank: 1 + teams.filter(x => x.score > teams[t].score).length };
   s.mates = mem(t).map(x => x.name); s.led = led; s.go = led ? false : S.phase === 'lobby' ? active().length > 1 && allNamed() : ['round', 'reveal', 'scores'].includes(S.phase) && !(S.phase === 'scores' && false);
+  if (s.q?.options && q.type === 'choice' && S.tperm) s.q.options = S.tperm[t].map(i => q.options[i]);
   if (S.phase === 'wager') { const i = isCap(p, S.cap[t]); s.mine = i; s.who = players.get(S.cap[t])?.name; s.stake = Math.max(teams[t].score, PTS.free); s.done = t in S.wagers; }
-  if (S.phase === 'open') { if (MOD[q.type]) s.x = MOD[q.type].phone(p); else { const a = S.answers[avg(q) ? p.id : t]; s.done = !!a; s.by = a && !avg(q) ? { name: a.by, v: q.type === 'choice' ? s.q.options[a.v] : q.type === 'order' ? '' : a.v } : null; }
+  if (S.phase === 'open') { if (MOD[q.type]) s.x = MOD[q.type].phone(p); else { const a = S.answers[avg(q) ? p.id : t]; s.done = !!a; s.by = a && !avg(q) ? { name: a.by, v: q.type === 'choice' ? q.options[S.perm[a.v]] : q.type === 'order' ? '' : a.v } : null; }
     if (q.type === 'buzzer') { s.buzz = S.buzz ? (S.buzz === p.id ? 'me' : players.get(S.buzz)?.team === t ? 'mate' : 'other') : null; s.who = players.get(S.buzz)?.name; } }
   if (S.phase === 'reveal' && ['jack', 'roul'].includes(q.type) && S.x) s.x = MOD[q.type].phone(p);
   if (S.phase === 'reveal') { s.gain = S.gains[t] || 0; s.ok = !!S.ok[avg(q) ? p.id : t]; if (['text', 'link'].includes(q.type)) s.admit = ids().filter(o => o !== t && S.ok[o] === false).map(o => ({ t: o, name: teams[o].name, v: S.answers[o].v })); }
