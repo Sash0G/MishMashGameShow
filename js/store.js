@@ -33,7 +33,7 @@ function slots() { const out = [], extra = Store.text;
     if (items.length) out.push({ title: r.title, bonus: !!r.bonus, items }); } return out; }
 
 // --- проверка на questions.js: грешките излизат на телевизора ---
-const QTYPES = ['choice', 'text', 'number', 'order', 'vote', 'link', 'buzzer', 'slot', 'jack', 'roul', 'count', 'explain', 'gallery'];
+const QTYPES = ['choice', 'text', 'number', 'order', 'vote', 'link', 'buzzer', 'slot', 'jack', 'roul', 'count', 'explain', 'gallery', 'wordle'];
 function checkQuestions() { const bad = [];
   for (const r of ROUNDS) for (const q of r.questions) { const say = t => bad.push(`${r.title} / ${q.q || q.slotTitle || q.type}: ${t}`);
     if (!QTYPES.includes(q.type)) say(`непознат type „${q.type}“`);
@@ -43,6 +43,8 @@ function checkQuestions() { const bad = [];
     if (['text', 'link'].includes(q.type) && !q.answerSlot && !q.answer) say('липсва answer');
     if (q.type === 'link' && ![3, 4].includes(q.clues?.length)) say('трябват 3 или 4 clues');
     if (q.type === 'gallery' && q.cells?.length !== 9) say('трябват точно 9 cells');
+    if (q.type === 'wordle' && !(q.words?.length && q.words.every(w => Wordle.OK.test(w)))) say('words трябва да са думи от точно 5 малки букви на кирилица');
+    if (q.type === 'wordle') for (const w of q.words || []) if (!DUMI.has(w)) say(`„${w}“ я няма в речника, добави я в js/dumi.js`);
     if (q.type === 'explain' && !q.names?.length) say('липсват names');
     if (q.zoom && (q.type !== 'buzzer' || !q.zoom.id || !(q.zoom.w?.length > 0) || !(q.zoom.sec > 0))) say('zoom иска type buzzer, id, w и sec');
     if (q.story && q.type !== 'choice') say('story работи само с type choice'); }

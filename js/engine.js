@@ -71,7 +71,7 @@ function callBonus(r) { const all = rounds[r].questions.map((_, i) => i).filter(
 // --- водещият: един телефон с тайна покана от телевизора ---
 const MKEY = 'mishmash-master', masters = new Set(); let invite = null, led = false, masterKey = null; try { masterKey = localStorage[MKEY] || null; } catch {}
 const allNamed = () => active().every(t => teams[t].named && pics[t]);                  // име и снимка; водещият може да пусне играта и без тях
-function openRound(r) { stopTimer(); const all = rounds[r].questions.map((_, i) => i), end = rounds[r].finale ? all.splice(-1) : [], order = rounds[r].shuffle ? [...shuffle(all), ...end] : null; Object.assign(S, { r, q: 0, order, back: null, only: null, qs: ordered(r, order), x: null }); if (S.qs.length) go('round'); }
+function openRound(r) { stopTimer(); const order = rounds[r].shuffle ? shuffle(rounds[r].questions.map((_, i) => i)) : null; Object.assign(S, { r, q: 0, order, back: null, only: null, qs: ordered(r, order), x: null }); if (S.qs.length) go('round'); }
 const endRound = () => { stopTimer(); done.add(S.r); S.x = null; go(nextMain() < 0 ? 'final' : 'scores'); };
 const advance = () => S.back || S.q + 1 < S.qs.length ? step('next') : endRound();
 function startQ() { S.before = teams.map(t => t.score); const q = Q(), n = (q.options || q.items || []).length; stopTimer();
@@ -220,6 +220,17 @@ explain: {      // x.piles = купчинка имена за всеки отб�
   tv() { const { cur, order, piles, list, ...x } = S.x; return { ...x, n: this.hits(), list: x.stage === 'done' ? list : null, who: players.get(x.g)?.name }; },
   phone(p) { const x = S.x; return { stage: x.stage, i: x.i, role: this.teller(p) ? 'tell' : p.team === x.team ? 'guess' : 'watch', ours: p.team === x.team, who: players.get(x.g)?.name, cur: x.stage === 'go' && (this.teller(p) || p.team !== x.team) ? x.cur : null, n: this.hits() }; } },
 
+wordle: {       // дуел: два отбора се редуват на една дъска, докато някой познае думата; започва този с повече точки. Правилата (само труден режим) са в Wordle от js/festive.js
+  start(q) { const o = shuffle(active()).sort((a, b) => teams[b].score - teams[a].score); S.x = { stage: 'pick', word: rnd(q.words), duo: o.slice(0, 2), rows: [], turn: null, win: null }; stopTimer(); if (o.length < 3) this.begin(); },
+  pick(t) { const x = S.x; if (x.stage === 'pick' && active().includes(t) && !x.duo.includes(t)) x.duo = [x.duo[1], t]; },      // при повече от два отбора водещият избира кои са
+  begin() { const x = S.x; if (teams[x.duo[1]].score > teams[x.duo[0]].score) x.duo.reverse(); x.turn = x.duo[0]; x.stage = 'play'; },
+  act(p, b) { const x = S.x, w = String(b.v ?? '').toLowerCase(); if (x.stage !== 'play' || b.do !== 'guess' || p.team !== x.turn || b.was !== x.rows.length || Wordle.bad(w, x.rows)) return;
+    x.rows.push({ t: p.team, w, m: Wordle.mark(w, x.word) }); if (w === x.word) return this.end(p.team); x.turn = x.duo.find(t => t !== p.team); push(); },
+  end(win) { const x = S.x; x.win = win; x.stage = 'done'; S.gains = win === null ? {} : { [win]: PTS.full }; apply(1); reveal(); },
+  next() { if (S.x.stage === 'pick') this.begin(); else if (S.x.stage === 'play') this.end(null); },
+  tv() { const { word, ...x } = S.x; return { ...x, word: x.stage === 'done' ? word : null }; },
+  phone(p) { return { ...this.tv(), mine: S.x.duo.includes(p.team) }; } },
+
 gallery: {
   LINES: [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]],
   line(c) { return this.LINES.some(l => l.every(i => c[i])); },
@@ -263,6 +274,7 @@ function host(b) {
   if (b.do === 'award') award(b.t);
   if (b.do === 'replay') cue++;
   if (b.do === 'hide' && S.x?.stage === 'review') { const k = b.t + ':' + S.x.i, h = S.x.hid ||= []; h.includes(k) ? h.splice(h.indexOf(k), 1) : h.push(k); }
+  if (b.do === 'duel' && S.phase === 'open' && Q().type === 'wordle') MOD.wordle.pick(b.t);
   if (b.do === 'fix' && S.phase === 'open' && Q().type === 'explain') MOD.explain.fix(b.i);
   if (b.do === 'tick' && S.phase === 'open' && S.x?.stage === 'count' && Q().type === 'count') return MOD.count.tick(b.v);
   push(); }
@@ -310,14 +322,14 @@ function tvView() { const s = base(); s.host = masters.size > 0; s.cue = cue;
   return s; }
 // телефонът на водещия: всичко от телевизора плюс верния отговор и тайните бележки
 function masterView(tv) { const { zoom, ...s } = tv, q = S.phase === 'lobby' ? null : Q(); if (!s.q) return s; const opts = q.options || q.items;
-  s.m = { text: q.q, set: q.clues ? q.slotTitle : undefined, story: q.story, secret: q.secret, note: q.note, options: q.options ? S.perm.map(i => opts[i]) : null, answer: q.type === 'order' ? q.items.map((y, i) => i + 1 + '. ' + y).join('  ') : q.answer, unit: q.unit, accept: q.accept, cur: q.type === 'explain' && S.x?.stage === 'go' ? S.x.cur : null, who: S.x ? players.get(S.x.cap)?.name : null }; return s; }
+  s.m = { text: q.q, set: q.clues ? q.slotTitle : undefined, story: q.story, secret: q.secret, note: q.note, options: q.options ? S.perm.map(i => opts[i]) : null, answer: q.type === 'order' ? q.items.map((y, i) => i + 1 + '. ' + y).join('  ') : q.type === 'wordle' ? S.x?.word : q.answer, unit: q.unit, accept: q.accept, cur: q.type === 'explain' && S.x?.stage === 'go' ? S.x.cur : null, who: S.x ? players.get(S.x.cap)?.name : null }; return s; }
 function phoneView(p) { const s = base(), q = S.qs[S.q], t = p.team; s.me = { name: p.name, face: p.face, team: t, score: teams[t].score, rank: 1 + teams.filter(x => x.score > teams[t].score).length };
   s.mates = mem(t).map(x => x.name); s.led = led; s.go = led ? false : S.phase === 'lobby' ? active().length > 1 && allNamed() : ['round', 'reveal', 'scores'].includes(S.phase) && !(S.phase === 'scores' && false);
   if (s.q?.options && q.type === 'choice' && S.tperm) s.q.options = S.tperm[t].map(i => q.options[i]);
   if (S.phase === 'wager') { const i = isCap(p, S.cap[t]); s.mine = i; s.who = players.get(S.cap[t])?.name; s.stake = Math.max(teams[t].score, PTS.free); s.done = t in S.wagers; }
   if (S.phase === 'open') { if (MOD[q.type]) s.x = MOD[q.type].phone(p); else { const a = S.answers[avg(q) ? p.id : t]; s.done = !!a; s.by = a && !avg(q) ? { name: a.by, v: q.type === 'choice' ? q.options[S.perm[a.v]] : q.type === 'order' ? '' : a.v } : null; }
     if (q.type === 'buzzer') { s.buzz = S.buzz ? (S.buzz === p.id ? 'me' : players.get(S.buzz)?.team === t ? 'mate' : 'other') : null; s.who = players.get(S.buzz)?.name; } }
-  if (S.phase === 'reveal' && ['jack', 'roul'].includes(q.type) && S.x) s.x = MOD[q.type].phone(p);
+  if (S.phase === 'reveal' && ['jack', 'roul', 'wordle'].includes(q.type) && S.x) s.x = MOD[q.type].phone(p);
   if (S.phase === 'reveal') { s.gain = S.gains[t] || 0; s.ok = !!S.ok[avg(q) ? p.id : t]; if (['text', 'link'].includes(q.type)) s.admit = ids().filter(o => o !== t && S.ok[o] === false).map(o => ({ t: o, name: teams[o].name, v: S.answers[o].v })); }
   return s; }
 
