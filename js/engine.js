@@ -21,7 +21,7 @@ const players = new Map(), photos = new Map();
 const pics = [];                                                                    // снимката на всеки отбор: { v, buf, url }, стои само в браузъра на телевизора
 const sounds = [];                                                                  // звукът на всеки отбор за копчето (WAV)
 let S, timer, done = new Set(), guessed = [];
-const fresh = () => ({ phase: 'lobby', r: 0, q: 0, qs: [], answers: {}, gains: {}, ok: {}, wagers: {}, buzz: null, perm: [], x: null, cap: {}, order: null, back: null, only: null, deck: null, resume: null, bdone: [], zoom: null, t0: 0, total: 0, since: Date.now() });
+const fresh = () => ({ phase: 'lobby', r: 0, q: 0, qs: [], answers: {}, gains: {}, ok: {}, wagers: {}, buzz: null, perm: [], x: null, cap: {}, order: null, back: null, only: null, deck: null, resume: null, opener: 0, bdone: [], zoom: null, t0: 0, total: 0, since: Date.now() });
 S = fresh();
 const isTeam = v => Number.isInteger(v) && v >= 0 && v < teams.length, clearPhotos = () => { for (const p of photos.values()) URL.revokeObjectURL(p.url); photos.clear(); };
 const Q = () => S.qs[S.q], qid = () => S.r + '.' + (S.back ? 'b' + S.only : S.q), at = () => [S.phase, qid(), S.x ? S.x.stage + (S.x.i ?? '') + (S.x.dealer ? ':' + S.x.dealer.length + !!S.x.open : '') : ''].join('/');
@@ -198,18 +198,20 @@ roul: {         // рулетка: x.hands[отбор] = { d: чиповете �
   phone(p) { const x = S.x, h = x.hands[p.team]; return { stage: x.stage, i: x.i, of: x.of, quit: x.quit, num: x.stage === 'done' ? x.num : null, h: h ? { ...h, d: undefined } : null, d: h?.d }; } },
 
 count: {
-  start() { S.x = { stage: 'bid', bid: 0, team: null, ch: null, tally: 0 }; stopTimer(); },
+  // първата категория я започва случаен отбор, следващите се редуват; след първото число наддава който иска
+  start() { if (!S.q) S.opener = randomInt(12); const A = active(); S.x = { stage: 'bid', bid: 0, team: null, first: A.length ? A[(S.opener + S.q) % A.length] : null, ch: null, tally: 0 }; stopTimer(); },
+  opens(t) { const x = S.x; return x.team !== null || x.first === null || x.first === t || !on(x.first).length; },
   dare(ch) { const x = S.x; if (x.team === null) { x.msg = 'Никой не посмя.'; return reveal(); } x.ch = ch; x.stage = 'count'; const o = ch ?? active().find(t => t !== x.team); x.judge = o === undefined || masters.size ? null : captain(o);
     setTimer(Q().time ?? 120, () => {}); push(); },      // часовникът е само за изброяването; изтече ли, пак водещият решава успели ли са
   end(win) { const x = S.x; if (x.stage !== 'count') return; x.win = win; if (win) S.gains = { [x.team]: PTS.full }; else S.gains = Object.fromEntries((x.ch !== null ? [x.ch] : active().filter(t => t !== x.team)).map(t => [t, PTS.full])); apply(1); reveal(); },
   tick(v) { const x = S.x; x.tally = Math.max(0, x.tally + (v > 0 ? 1 : -1)); if (x.tally >= x.bid) this.end(true); else push(); },
   act(p, b) { const x = S.x;
-    if (x.stage === 'bid' && b.do === 'bid' && Number.isInteger(b.v) && b.v > x.bid && b.v <= 999 && x.team !== p.team) { x.bid = b.v; x.team = p.team; push(); }
+    if (x.stage === 'bid' && b.do === 'bid' && Number.isInteger(b.v) && b.v > x.bid && b.v <= 999 && x.team !== p.team && this.opens(p.team)) { x.bid = b.v; x.team = p.team; push(); }
     if (x.stage === 'bid' && b.do === 'dare' && x.team !== null && x.team !== p.team && b.was === x.bid) this.dare(p.team);
     if (x.stage === 'count' && b.do === 'tick' && p.team !== x.team && x.judge && isCap(p, x.judge)) this.tick(b.v); },
   next() { const x = S.x; if (x.stage === 'bid') this.dare(null); else this.end(false); },
   tv: () => ({ ...S.x, judgeName: players.get(S.x.judge)?.name }),
-  phone(p) { const x = S.x; return { stage: x.stage, bid: x.bid, lead: x.team === p.team, team: x.team === null ? null : teams[x.team].name, tally: x.stage === 'count' ? x.tally : 0, judge: x.team !== p.team && x.stage !== 'bid' && !!x.judge && isCap(p, x.judge), who: players.get(x.judge)?.name }; } },
+  phone(p) { const x = S.x; return { stage: x.stage, bid: x.bid, may: this.opens(p.team), first: x.first, lead: x.team === p.team, team: x.team === null ? null : teams[x.team].name, tally: x.stage === 'count' ? x.tally : 0, judge: x.team !== p.team && x.stage !== 'bid' && !!x.judge && isCap(p, x.judge), who: players.get(x.judge)?.name }; } },
 
 explain: {      // x.piles = купчинка имена за всеки отбор; x.list = минаналите през този ход: { n: име, ok: познато ли е }
   start(q) { const names = shuffle([...new Set(q.again && guessed.length >= 4 ? guessed : q.names)]), order = active().sort((a, b) => teams[a].score - teams[b].score), hands = shuffle([...order]); if (!q.again) guessed = [];
