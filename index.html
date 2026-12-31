@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="bg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Новогодишен куиз</title><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍾</text></svg>">
+<!DOCTYPE html><html lang="bg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Миш-маш Game Show</title><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍾</text></svg>">
 <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;800&family=Yeseva+One&display=swap">
 <style>
 *{box-sizing:border-box;min-width:0}body{margin:0;font:500 18px/1.35 Rubik,system-ui,sans-serif;color:#fff;background:var(--c,#c2185b);min-height:100dvh;transition:background .4s;-webkit-tap-highlight-color:transparent;overflow-x:clip}
@@ -37,7 +37,7 @@ const hello=()=>me&&net.send({t:'hello',id:me.id,key:me.key}),off=x=>{$('off').t
 function got(d){if(d.gone){me=null;store.set(null);return join()}
  if(d.photo){shots[d.photo]=URL.createObjectURL(new Blob([d.buf],{type:'image/jpeg'}));return each('[data-shot]',i=>{if(i.dataset.shot==d.photo)i.src=shots[d.photo]})}
  s=d;end=performance.now()+d.left;draw()}
-function code(){m.innerHTML=`<h1 class="gold" style="font-size:44px">Новогодишен куиз</h1><form id="f" style="display:grid;gap:14px"><input id="r" maxlength="6" placeholder="Код от телевизора" aria-label="Код от телевизора" autocomplete="off" autocapitalize="characters"><button class="go">Влизам</button></form><p>Ти ли водиш играта? Отвори това на лаптопа, вързан за телевизора:</p><button id="h">Пусни на телевизора</button>`;
+function code(){m.innerHTML=`<h1 class="gold" style="font-size:44px">Миш-маш Game Show</h1><form id="f" style="display:grid;gap:14px"><input id="r" maxlength="6" placeholder="Код от телевизора" aria-label="Код от телевизора" autocomplete="off" autocapitalize="characters"><button class="go">Влизам</button></form><p>Ти ли водиш играта? Отвори това на лаптопа, вързан за телевизора:</p><button id="h">Пусни на телевизора</button>`;
  $('f').onsubmit=e=>{e.preventDefault();const v=$('r').value.trim().toUpperCase();if(v)location.search='?r='+encodeURIComponent(v)};$('h').onclick=()=>location.href='tv.html'}
 function draw(){const T=s.teams[s.me.team],p=s.phase,q=s.q,x=s.x;document.body.style.setProperty('--c',s.round.color);document.body.style.setProperty('--t',T.color);$('top').hidden=false;$('who').textContent=s.me.face+' '+s.me.name+(T.named?' · '+T.name:'');$('pts').textContent=T.score+' т.';
  const canX=x&&((q.type=='slot'&&x.stage=='done')||(q.type=='gallery'&&x.stage=='review'));$('nx').hidden=s.led||!(s.go||(p=='open'&&canX));$('nx').textContent=p=='lobby'?'Всички са тук, започваме!':'Напред';
