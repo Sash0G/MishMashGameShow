@@ -13,7 +13,7 @@ details{background:#0004;border-radius:14px;padding:4px 16px}summary{padding:10p
 <script src="js/festive.js"></script><script src="vendor/peerjs.min.js"></script><script src="js/net.js"></script><script>
 const $=i=>document.getElementById(i),m=$('m'),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const room=(new URLSearchParams(location.search).get('r')||'').toUpperCase().replace(/[^A-Z0-9]/g,'');let token=location.hash.slice(1),me=null,s=null,key='',end=0;
-if(token)history.replaceState(null,'',location.pathname+location.search);                    // поканата е за еднократна употреба
+// поканата остава в адреса: опресняване или отваряне в друг браузър пак работи, докато не изтече (10 минути)
 try{const v=JSON.parse(localStorage.master||'null');if(v?.room==room)me=v.key}catch{}
 const cmd=b=>net.send({t:'host',b}),each=(q,f)=>m.querySelectorAll(q).forEach(f),off=x=>{$('off').textContent=x;$('off').hidden=!x},say=(h,p)=>{$('nx').hidden=true;m.innerHTML=`<h1>${h}</h1><p>${p}</p>`};
 const lost=()=>say('Този телефон не е водещ','На телевизора натисни „Телефон на водещия“ и сканирай кода оттам.');
@@ -59,5 +59,5 @@ function draw(){const p=s.phase,q=s.q,x=s.x,M=s.m||{};document.body.style.setPro
  on('r',v=>{if(['lobby','scores','round','final'].includes(p)||confirm('Да прекъсна ли сегашния въпрос?')){open.men=false;key='';cmd({do:'goto',r:+v})}});on('do',v=>{if(confirm(v=='reset'?'Точките ще се нулират. Нова игра?':'Сигурен ли си?')){open.men=false;key='';cmd({do:v})}});if($('rp'))$('rp').onclick=()=>cmd({do:'replay'})}
 setInterval(()=>{if(!s)return;const l=Math.ceil(Math.max(0,end-performance.now())/1000);$('clock').textContent=s.total&&['open','wager'].includes(s.phase)?(l>99?Math.floor(l/60)+':'+String(l%60).padStart(2,'0'):l):''},200);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me)navigator.wakeLock?.request('screen').catch(()=>{})});
-let net;if(!room||!token&&!me)lost();else{say('Свързвам се…','');net=phoneNet(room,hello,got,x=>off({ok:'',off:'Връзката прекъсна. Свързвам пак…',none:'Телевизорът не е отворен. Чакам го…'}[x]))}
+let net;if(!room||!token&&!me)lost();else{say('Свързвам се…','');net=phoneNet(room,hello,got,x=>off({ok:'',slow:'Телефонът не стига до телевизора. Същият Wi-Fi ли е? Изключи VPN или пробвай с хотспот.',off:'Връзката прекъсна. Свързвам пак…',none:'Телевизорът не е отворен. Чакам го…'}[x]))}
 </script></body></html>

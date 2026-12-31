@@ -18,17 +18,17 @@ function hostNet(room, onMsg, onGone, onState) {
   addEventListener('pagehide', () => peer.destroy());
 }
 
-// Телефон: държи връзката жива и сам се връща. onState('ok' | 'off' | 'none')
+// Телефон: държи връзката жива и сам се връща. onState('ok' | 'off' | 'none' | 'slow'); slow = телевизорът не отговаря, най-често заради мрежата
 function phoneNet(room, onOpen, onMsg, onState) {
-  let peer, conn, seen = 0, tried = 0, n = 0; const wait = new Map();
-  const start = () => { tried = Date.now(); peer?.destroy(); conn = null; const me = peer = new Peer();
+  let peer, conn, seen = 0, tried = 0, n = 0, err = false; const wait = new Map();
+  const start = () => { tried = Date.now(); err = false; peer?.destroy(); conn = null; const me = peer = new Peer();
     me.on('open', () => { if (me !== peer || conn) return; const c = conn = me.connect(peerId(room), { reliable: true });
       c.on('open', () => { if (c !== conn) return; seen = Date.now(); onState('ok'); onOpen(); });
       c.on('data', d => { if (c !== conn) return; seen = Date.now(); const m = typeof d === 'string' ? JSON.parse(d) : d; if (m.pong) return; if (m.re) { wait.get(m.re)?.(m); wait.delete(m.re); } else onMsg(m); });
       c.on('close', () => { if (c === conn) lost(); }); });
-    me.on('error', e => { if (me === peer && !conn?.open) { onState(e.type === 'peer-unavailable' ? 'none' : 'off'); tried = Math.min(tried, Date.now() - 9000); } }); };
+    me.on('error', e => { if (me === peer && !conn?.open) { err = true; onState(e.type === 'peer-unavailable' ? 'none' : 'off'); tried = Math.min(tried, Date.now() - 9000); } }); };
   const lost = () => { conn = null; seen = 0; onState('off'); };
-  const check = () => { const now = Date.now(); if (conn?.open && now - seen < 10000) return conn.send('{"t":"ping"}'); if (seen) lost(); if (now - tried > 12000) start(); };
+  const check = () => { const now = Date.now(); if (conn?.open && now - seen < 10000) return conn.send('{"t":"ping"}'); if (seen) lost(); if (now - tried > 12000) { if (!err) onState('slow'); start(); } };
   start(); setInterval(check, 3000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (!conn?.open || Date.now() - seen > 5000) { if (Date.now() - tried > 3000) start(); } });
   addEventListener('pagehide', () => peer.destroy()); addEventListener('pageshow', e => { if (e.persisted) start(); });

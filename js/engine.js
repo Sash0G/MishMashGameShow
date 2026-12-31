@@ -69,7 +69,7 @@ function step(then) { then = S.back?.then ?? then; const b = drawBonus(then); if
 function callBonus(r) { const all = rounds[r].questions.map((_, i) => i).filter(i => resolve(rounds[r].questions[i])), left = bonusLeft(r); if (['open', 'wager'].includes(S.phase) && S.x) S.before.forEach((v, i) => { teams[i].score = v; });
   openBonus([r, rounds[r].inOrder ? (left.length ? left : all)[0] : rnd(left.length ? left : all)], { lobby: 'open', round: 'round', read: 'same', open: 'same', wager: 'same', reveal: S.q + 1 < S.qs.length ? 'next' : 'end', scores: 'open', final: 'final' }[S.phase]); }
 // --- водещият: един телефон с тайна покана от телевизора ---
-const MKEY = 'mishmash-master', masters = new Set(); let invite = null, led = false, masterKey = null; try { masterKey = localStorage[MKEY] || null; } catch {}
+const MKEY = 'mishmash-master', masters = new Set(); let invite = null, inviteT = 0, led = false, masterKey = null; try { masterKey = localStorage[MKEY] || null; } catch {}
 const allNamed = () => active().every(t => teams[t].named && pics[t]);                  // име и снимка; водещият може да пусне играта и без тях
 function openRound(r) { stopTimer(); const A = rounds[r].questions, order = rounds[r].shuffle ? shuffle(A.map((_, i) => i)).sort((a, b) => !!A[b].first - !!A[a].first) : null; Object.assign(S, { r, q: 0, order, back: null, only: null, qs: ordered(r, order), x: null }); if (S.qs.length) go('round'); }
 const endRound = () => { stopTimer(); done.add(S.r); S.x = null; go(nextMain() < 0 ? 'final' : 'scores'); };
@@ -376,7 +376,7 @@ function join(b) { const nm = String(b.name || '').trim().slice(0, 14); if (!nm)
   const c = ids().map(t => mem(t).length), p = { id: newId(4), key: newId(12), name: nm, face: String(b.face || '🎉').slice(0, 8), team: isTeam(b.team) ? b.team : c.indexOf(Math.min(...c)), streams: new Set() };
   players.set(p.id, p); push(); return { id: p.id, key: p.key }; }
 function message(c, m) {
-  if (m.t === 'claim') { if (!invite || m.token !== invite) return c.send({ re: m.n, ok: false }); invite = null; masterKey = newId(16); try { localStorage[MKEY] = masterKey; } catch {} for (const o of masters) o.send({ gone: true }); masters.clear(); return c.send({ re: m.n, ok: true, key: masterKey }); }
+  if (m.t === 'claim') { if (!invite || m.token !== invite || Date.now() - inviteT > 6e5) return c.send({ re: m.n, ok: false }); masterKey = newId(16); try { localStorage[MKEY] = masterKey; } catch {} for (const o of masters) o.send({ gone: true }); masters.clear(); return c.send({ re: m.n, ok: true, key: masterKey }); }
   if (m.t === 'master') { if (!masterKey || m.key !== masterKey) return c.send({ gone: true }); masters.add(c); led = true; return push(); }
   if (masters.has(c)) return m.t === 'host' && m.b ? host(m.b) : undefined;
   if (m.t === 'join') return c.send({ re: m.n, ...join(m) });
@@ -388,5 +388,5 @@ function message(c, m) {
   if (m.t === 'photo') { const f = /^team\d/.test(m.id) ? pics[+m.id[4]] : photos.get(m.id); return f && c.send({ photo: m.id, buf: f.buf }); }
   if (m.t === 'upload') { const b = m.buf && new Uint8Array(m.buf); return c.send({ re: m.n, ok: !!b && b.length < 6e6 && b[0] === 0xff && b[1] === 0xd8 && MOD.gallery.upload(p, m.cell, b) }); } }
 
-return { invite: () => invite = newId(8), host, message, gone, push, restore, photo: id => photos.get(id)?.url || '', sound: t => sounds[t]?.buf, pic: t => pics[t]?.url || '', start(fn) { onView = fn; push(); } };
+return { invite: () => { inviteT = Date.now(); return invite = newId(8); }, host, message, gone, push, restore, photo: id => photos.get(id)?.url || '', sound: t => sounds[t]?.buf, pic: t => pics[t]?.url || '', start(fn) { onView = fn; push(); } };
 })();

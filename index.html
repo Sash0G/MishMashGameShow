@@ -143,5 +143,5 @@ async function up(i){const f=i.files[0],c=i.dataset.c;if(!f)return;const say=t=>
 function timed(){let sent=false;tick=setInterval(()=>{const n=performance.now(),l=Math.max(0,end-n);if(!s.total)return;$('bar').style.transform=`scaleX(${l/s.total})`;if(!l&&!sent){sent=true;if($('a')?.value.trim())act('answer',$('a').value)}},100)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me)navigator.wakeLock?.request('screen').catch(()=>{})});
 if(!room)code();else{me=store.get();if(me)m.innerHTML=big('…','Свързвам се');else join();
- net=phoneNet(room,hello,got,x=>off({ok:'',off:'Връзката прекъсна. Свързвам пак…',none:'Няма игра с код '+room+'. Отворен ли е телевизорът?'}[x]))}
+ net=phoneNet(room,hello,got,x=>off({ok:'',slow:'Телефонът не стига до телевизора. Същият Wi-Fi ли е? Изключи VPN или пробвай с хотспот.',off:'Връзката прекъсна. Свързвам пак…',none:'Няма игра с код '+room+'. Отворен ли е телевизорът?'}[x]))}
 </script></body></html>
